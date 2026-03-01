@@ -5,9 +5,9 @@ modules = ["nodejs-22", "javascript"]
 channel = "stable-24_05"
 
 [deployment]
-deploymentTarget = "cloudrun"
+deploymentTarget = "autoscale"
 build = ["bash", "-c", "node scripts/build.js && npm run server:build && echo '{\"type\":\"module\"}' > server_dist/package.json"]
-run = ["bash", "-c", "npm run server:prod"]
+run = ["bash", "-c", "PORT=8081 npm run server:prod"]
 
 [[ports]]
 localPort = 5000
@@ -20,6 +20,10 @@ externalPort = 80
 [[ports]]
 localPort = 8082
 externalPort = 3000
+
+[[ports]]
+localPort = 9999
+externalPort = 3001
 
 [env]
 PORT = "5000"
