@@ -6,7 +6,7 @@ channel = "stable-24_05"
 
 [deployment]
 deploymentTarget = "vm"
-build = ["bash", "-c", "node scripts/build.js && npm run server:build"]
+build = ["bash", "-c", "node scripts/build.js && npm run server:build && echo '{\"type\":\"module\"}' > server_dist/package.json"]
 run = ["bash", "-c", "PORT=8081 npm run server:prod"]
 
 [[ports]]
