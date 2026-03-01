@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo, ReactNo
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type Direction = "LONG" | "SHORT";
-export type AssetClass = "EQUITY" | "FOREX" | "CRYPTO" | "FUTURES" | "OPTIONS";
+export type AssetClass = "EQUITY" | "FOREX" | "CRYPTO" | "FUTURES" | "OPTIONS" | "INDEX" | "COMMODITY";
 export type EmotionTag = "CALM" | "FOMO" | "REVENGE" | "CONFIDENT" | "ANXIOUS" | "DISCIPLINED";
 export type TradeStatus = "OPEN" | "CLOSED";
 

@@ -16,10 +16,30 @@ import Colors from "@/constants/colors";
 import { useTrades, Direction, AssetClass, EmotionTag, TradeStatus } from "@/contexts/TradeContext";
 
 const DIRECTIONS: Direction[] = ["LONG", "SHORT"];
-const ASSET_CLASSES: AssetClass[] = ["EQUITY", "FOREX", "CRYPTO", "FUTURES", "OPTIONS"];
+const ASSET_CLASSES: AssetClass[] = ["EQUITY", "FOREX", "CRYPTO", "FUTURES", "OPTIONS", "INDEX", "COMMODITY"];
 const EMOTIONS: EmotionTag[] = ["CALM", "CONFIDENT", "DISCIPLINED", "ANXIOUS", "FOMO", "REVENGE"];
 const TIMEFRAMES = ["1m", "5m", "15m", "1H", "4H", "Daily", "Weekly"];
 const STRATEGIES = ["Breakout", "Pullback", "Reversal", "Trend Follow", "Scalp", "Swing", "Other"];
+
+const SYMBOL_SUGGESTIONS: Record<AssetClass, string[]> = {
+  EQUITY: ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "META", "SPY", "QQQ", "AMD", "GOOGL"],
+  FOREX: ["EUR/USD", "GBP/USD", "USD/JPY", "USD/CAD", "AUD/USD", "NZD/USD", "EUR/GBP", "USD/CHF", "GBP/JPY", "EUR/JPY"],
+  CRYPTO: ["BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "BNB/USDT", "DOGE/USDT", "ADA/USDT", "AVAX/USDT", "LINK/USDT", "DOT/USDT"],
+  FUTURES: ["NQ", "ES", "YM", "RTY", "CL", "GC", "SI", "NG", "ZB", "6E"],
+  OPTIONS: ["SPY", "QQQ", "AAPL", "TSLA", "SPX", "NVDA", "AMD", "AMZN", "IWM", "VIX"],
+  INDEX: ["SPX", "NDX", "DJI", "RUT", "DAX", "FTSE", "NIKKEI", "HSI", "CAC40", "ASX200"],
+  COMMODITY: ["GOLD", "SILVER", "OIL", "NAT GAS", "COPPER", "WHEAT", "CORN", "COFFEE", "COCOA", "PLATINUM"],
+};
+
+const SYMBOL_PLACEHOLDERS: Record<AssetClass, string> = {
+  EQUITY: "e.g. AAPL, TSLA, SPY",
+  FOREX: "e.g. EUR/USD, GBP/JPY",
+  CRYPTO: "e.g. BTC/USDT, ETH/USDT",
+  FUTURES: "e.g. NQ, ES, CL",
+  OPTIONS: "e.g. SPY, QQQ, SPX",
+  INDEX: "e.g. SPX, NDX, DAX",
+  COMMODITY: "e.g. GOLD, OIL, SILVER",
+};
 
 function SegmentedControl<T extends string>({ options, value, onChange, colorFn }: {
   options: T[];
@@ -179,11 +199,22 @@ export default function TradeModal() {
             style={styles.input}
             value={symbol}
             onChangeText={setSymbol}
-            placeholder="e.g. AAPL, BTCUSDT"
+            placeholder={SYMBOL_PLACEHOLDERS[assetClass]}
             placeholderTextColor={Colors.textMuted}
             autoCapitalize="characters"
             returnKeyType="done"
           />
+          <View style={styles.chipRow}>
+            {SYMBOL_SUGGESTIONS[assetClass].slice(0, 6).map(s => (
+              <Pressable
+                key={s}
+                style={[styles.chip, symbol === s && styles.chipActive]}
+                onPress={() => { Haptics.selectionAsync(); setSymbol(s); }}
+              >
+                <Text style={[styles.chipText, symbol === s && styles.chipTextActive]}>{s}</Text>
+              </Pressable>
+            ))}
+          </View>
         </Field>
 
         <Field label="Direction">
@@ -196,7 +227,11 @@ export default function TradeModal() {
         </Field>
 
         <Field label="Asset Class">
-          <SegmentedControl options={ASSET_CLASSES} value={assetClass} onChange={setAssetClass} />
+          <SegmentedControl
+            options={ASSET_CLASSES}
+            value={assetClass}
+            onChange={(v) => { setAssetClass(v); setSymbol(""); }}
+          />
         </Field>
 
         <View style={styles.row}>
@@ -314,4 +349,19 @@ const styles = StyleSheet.create({
   textArea: { minHeight: 90, paddingTop: 12 },
   row: { flexDirection: "row", gap: 12, marginBottom: 20 },
   halfField: { flex: 1 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
+  chip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: Colors.bg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  chipActive: {
+    backgroundColor: `${Colors.accent}20`,
+    borderColor: Colors.accent,
+  },
+  chipText: { fontFamily: "DMSans_400Regular", fontSize: 11, color: Colors.textSecondary },
+  chipTextActive: { color: Colors.accent, fontFamily: "DMSans_500Medium" },
 });
