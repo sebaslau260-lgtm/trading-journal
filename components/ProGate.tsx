@@ -22,9 +22,9 @@ export function ProGate({ children, feature = "This feature" }: ProGateProps) {
       <View style={styles.iconWrap}>
         <Ionicons name="lock-closed" size={28} color={Colors.accent} />
       </View>
-      <Text style={styles.wallTitle}>EDGE PRO</Text>
+      <Text style={styles.wallTitle}>Trade Daily Pro</Text>
       <Text style={styles.wallDesc}>
-        {feature} is part of EDGE PRO — AI-powered tools for serious traders.
+        {feature} is part of Trade Daily Pro — AI-powered tools for serious traders.
       </Text>
 
       <View style={styles.miniFeatures}>
@@ -44,7 +44,7 @@ export function ProGate({ children, feature = "This feature" }: ProGateProps) {
         }}
       >
         <Ionicons name="sparkles" size={16} color="#0A0E1A" />
-        <Text style={styles.ctaBtnText}>Unlock EDGE PRO</Text>
+        <Text style={styles.ctaBtnText}>Unlock Trade Daily Pro</Text>
       </Pressable>
 
       <Text style={styles.pricing}>$10/month or $75/year</Text>

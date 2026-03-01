@@ -102,7 +102,7 @@ export default function HomeScreen() {
     >
       <View style={styles.header}>
         <View>
-          <Text style={styles.greeting}>EDGE OS</Text>
+          <Text style={styles.greeting}>Trade Daily</Text>
           <Text style={styles.subGreeting}>Trading Command Center</Text>
         </View>
         <DisciplineRing score={stats.disciplineScore} />
@@ -168,9 +168,9 @@ const styles = StyleSheet.create({
   },
   greeting: {
     fontFamily: "DMSans_700Bold",
-    fontSize: 26,
+    fontSize: 24,
     color: Colors.text,
-    letterSpacing: 2,
+    letterSpacing: 0.5,
   },
   subGreeting: {
     fontFamily: "DMSans_400Regular",

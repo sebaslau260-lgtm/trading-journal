@@ -12,6 +12,7 @@ import {
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { PurchasesPackage } from "react-native-purchases";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { useSubscription } from "@/contexts/SubscriptionContext";
@@ -27,41 +28,47 @@ type Plan = "monthly" | "annual";
 
 export default function PaywallModal() {
   const insets = useSafeAreaInsets();
-  const { purchaseMonthly, purchaseAnnual, restorePurchases, checkSubscription } = useSubscription();
+  const { offerings, purchasePackage, restore, isPurchasing, isRestoring } = useSubscription();
   const [selectedPlan, setSelectedPlan] = useState<Plan>("annual");
-  const [loading, setLoading] = useState(false);
-  const [restoring, setRestoring] = useState(false);
+
+  const currentOffering = offerings?.current;
+  const monthlyPkg: PurchasesPackage | undefined = currentOffering?.availablePackages.find(
+    (p) => p.identifier === "$rc_monthly"
+  );
+  const annualPkg: PurchasesPackage | undefined = currentOffering?.availablePackages.find(
+    (p) => p.identifier === "$rc_annual"
+  );
+
+  const monthlyPrice = monthlyPkg?.product.priceString ?? "$10.00";
+  const annualPrice = annualPkg?.product.priceString ?? "$75.00";
+
+  const annualMonthly = annualPkg
+    ? `$${(annualPkg.product.price / 12).toFixed(2)}/mo`
+    : "$6.25/mo";
 
   const handlePurchase = async () => {
+    const pkg = selectedPlan === "annual" ? annualPkg : monthlyPkg;
+    if (!pkg) {
+      Alert.alert("Not Available", "This plan is currently unavailable. Please try again.");
+      return;
+    }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setLoading(true);
     try {
-      if (selectedPlan === "monthly") {
-        await purchaseMonthly();
-      } else {
-        await purchaseAnnual();
-      }
-      await checkSubscription();
+      await purchasePackage(pkg);
       router.back();
     } catch (e: any) {
-      if (!e?.message?.includes("cancel")) {
+      if (!e?.message?.includes("cancel") && !e?.code?.toString().includes("1")) {
         Alert.alert("Purchase Failed", e?.message ?? "Something went wrong. Please try again.");
       }
-    } finally {
-      setLoading(false);
     }
   };
 
   const handleRestore = async () => {
-    setRestoring(true);
     try {
-      await restorePurchases();
-      await checkSubscription();
+      await restore();
       router.back();
     } catch {
       Alert.alert("Restore Failed", "No previous purchase found.");
-    } finally {
-      setRestoring(false);
     }
   };
 
@@ -73,7 +80,7 @@ export default function PaywallModal() {
         contentContainerStyle={{ paddingTop: topPad, paddingBottom: insets.bottom + 24 }}
         showsVerticalScrollIndicator={false}
       >
-        <Pressable style={styles.closeBtn} onPress={() => router.back()}>
+        <Pressable style={[styles.closeBtn, { top: Platform.OS === "web" ? 16 : insets.top + 8 }]} onPress={() => router.back()}>
           <Ionicons name="close" size={20} color={Colors.textSecondary} />
         </Pressable>
 
@@ -81,14 +88,14 @@ export default function PaywallModal() {
           <View style={styles.logoMark}>
             <Ionicons name="sparkles" size={28} color={Colors.accent} />
           </View>
-          <Text style={styles.heroTitle}>EDGE PRO</Text>
+          <Text style={styles.heroTitle}>Trade Daily Pro</Text>
           <Text style={styles.heroSub}>AI-powered trading intelligence</Text>
         </View>
 
         <View style={styles.featuresSection}>
-          <Text style={styles.featuresHeading}>Everything in EDGE PRO</Text>
+          <Text style={styles.featuresHeading}>Everything in Trade Daily Pro</Text>
           {AI_FEATURES.map((f, i) => (
-            <View key={i} style={styles.featureRow}>
+            <View key={i} style={[styles.featureRow, i === AI_FEATURES.length - 1 && { borderBottomWidth: 0 }]}>
               <View style={styles.featureIconWrap}>
                 <Ionicons name={f.icon as any} size={18} color={Colors.accent} />
               </View>
@@ -112,17 +119,15 @@ export default function PaywallModal() {
               </View>
               <View style={styles.planInfo}>
                 <Text style={[styles.planName, selectedPlan === "annual" && styles.planNameSelected]}>Annual</Text>
-                <Text style={[styles.planPrice, selectedPlan === "annual" && styles.planPriceSelected]}>$75</Text>
+                <Text style={[styles.planPrice, selectedPlan === "annual" && styles.planPriceSelected]}>{annualPrice}</Text>
                 <Text style={styles.planPer}>/ year</Text>
               </View>
               <View style={styles.planRight}>
-                <Text style={styles.planSavings}>$6.25/mo</Text>
+                <Text style={styles.planSavings}>{annualMonthly}</Text>
                 <Text style={styles.planSavingsSub}>Save 37%</Text>
               </View>
             </View>
-            {selectedPlan === "annual" && (
-              <View style={styles.planSelectedDot} />
-            )}
+            {selectedPlan === "annual" && <View style={styles.planSelectedDot} />}
           </Pressable>
 
           <Pressable
@@ -132,7 +137,7 @@ export default function PaywallModal() {
             <View style={styles.planCardInner}>
               <View style={styles.planInfo}>
                 <Text style={[styles.planName, selectedPlan === "monthly" && styles.planNameSelected]}>Monthly</Text>
-                <Text style={[styles.planPrice, selectedPlan === "monthly" && styles.planPriceSelected]}>$10</Text>
+                <Text style={[styles.planPrice, selectedPlan === "monthly" && styles.planPriceSelected]}>{monthlyPrice}</Text>
                 <Text style={styles.planPer}>/ month</Text>
               </View>
               <View style={styles.planRight}>
@@ -140,25 +145,25 @@ export default function PaywallModal() {
                 <Text style={styles.planFlexSub}>Cancel anytime</Text>
               </View>
             </View>
-            {selectedPlan === "monthly" && (
-              <View style={styles.planSelectedDot} />
-            )}
+            {selectedPlan === "monthly" && <View style={styles.planSelectedDot} />}
           </Pressable>
         </View>
 
         <View style={styles.ctaSection}>
           <Pressable
-            style={[styles.ctaBtn, loading && styles.ctaBtnLoading]}
+            style={[styles.ctaBtn, isPurchasing && styles.ctaBtnLoading]}
             onPress={handlePurchase}
-            disabled={loading}
+            disabled={isPurchasing || isRestoring}
           >
-            {loading ? (
+            {isPurchasing ? (
               <ActivityIndicator color="#0A0E1A" size="small" />
             ) : (
               <>
                 <Ionicons name="sparkles" size={18} color="#0A0E1A" />
                 <Text style={styles.ctaBtnText}>
-                  {selectedPlan === "annual" ? "Start Annual Plan — $75/yr" : "Start Monthly Plan — $10/mo"}
+                  {selectedPlan === "annual"
+                    ? `Start Annual Plan — ${annualPrice}/yr`
+                    : `Start Monthly Plan — ${monthlyPrice}/mo`}
                 </Text>
               </>
             )}
@@ -168,8 +173,8 @@ export default function PaywallModal() {
             Subscriptions auto-renew. Cancel anytime in your account settings.
           </Text>
 
-          <Pressable style={styles.restoreBtn} onPress={handleRestore} disabled={restoring}>
-            {restoring ? (
+          <Pressable style={styles.restoreBtn} onPress={handleRestore} disabled={isPurchasing || isRestoring}>
+            {isRestoring ? (
               <ActivityIndicator color={Colors.textMuted} size="small" />
             ) : (
               <Text style={styles.restoreBtnText}>Restore Purchase</Text>
@@ -185,7 +190,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.bg },
   closeBtn: {
     position: "absolute",
-    top: Platform.OS === "web" ? 16 : 12,
     right: 20,
     zIndex: 10,
     width: 32,
@@ -214,9 +218,9 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     fontFamily: "DMSans_700Bold",
-    fontSize: 30,
+    fontSize: 24,
     color: Colors.text,
-    letterSpacing: 3,
+    letterSpacing: 1,
   },
   heroSub: {
     fontFamily: "DMSans_400Regular",
