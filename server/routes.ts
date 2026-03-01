@@ -127,6 +127,97 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
     }
   });
 
+  app.post("/api/trade-review", async (req: Request, res: Response) => {
+    try {
+      const { trades, period = "week" } = req.body;
+
+      if (!trades || !Array.isArray(trades) || trades.length === 0) {
+        return res.status(400).json({ success: false, error: "No trades provided" });
+      }
+
+      const closed = trades.filter((t: any) => t.status === "CLOSED");
+      if (closed.length === 0) {
+        return res.status(400).json({ success: false, error: "No closed trades to analyse" });
+      }
+
+      const tradeLines = closed.map((t: any, i: number) => {
+        const date = new Date(t.timestampOpen).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        const rStr = t.rMultiple !== undefined ? `${t.rMultiple > 0 ? "+" : ""}${t.rMultiple}R` : "N/A";
+        return `${i + 1}. ${date} | ${t.direction} ${t.assetSymbol} (${t.assetClass}) | Entry: ${t.entryPrice} → Exit: ${t.exitPrice ?? "open"} | Stop: ${t.stopLoss} | Size: ${t.positionSize} | Risk: ${t.riskPercent}% | Result: ${rStr} | Strategy: ${t.strategyTag || "untagged"} | TF: ${t.timeframe || "—"} | Emotion: ${t.emotionTag} | Notes: "${t.notes || "none"}"`;
+      }).join("\n");
+
+      const wins = closed.filter((t: any) => (t.rMultiple ?? 0) > 0).length;
+      const losses = closed.filter((t: any) => (t.rMultiple ?? 0) <= 0).length;
+      const totalR = closed.reduce((s: number, t: any) => s + (t.rMultiple ?? 0), 0);
+      const avgR = closed.length > 0 ? totalR / closed.length : 0;
+      const winRate = closed.length > 0 ? (wins / closed.length) * 100 : 0;
+
+      const statsBlock = `Trades analysed: ${closed.length} | Wins: ${wins} | Losses: ${losses} | Win rate: ${winRate.toFixed(1)}% | Total R: ${totalR.toFixed(2)} | Avg R/trade: ${avgR.toFixed(2)}`;
+
+      const prompt = `You are an elite trading coach and performance analyst reviewing a trader's ${period === "week" ? "weekly" : "monthly"} trade log. Your feedback is direct, specific, and based only on the data provided. You think like a seasoned prop trader who has seen every mistake.
+
+Trader stats for this period:
+${statsBlock}
+
+Trade log:
+${tradeLines}
+
+Analyse these trades thoroughly and respond in this exact JSON format:
+{
+  "overallGrade": "A+ | A | B+ | B | C+ | C | D | F",
+  "gradeRationale": "One sentence justifying the grade based on the data",
+  "performanceSummary": "2-3 sentences summarising overall performance — what the numbers actually say",
+  "strengthsFound": [
+    {"title": "Short title", "detail": "Specific observation with trade references (e.g. trade #2, #5)"},
+    {"title": "Short title", "detail": "Specific observation with trade references"}
+  ],
+  "errorsFound": [
+    {"title": "Short error name", "severity": "HIGH | MEDIUM | LOW", "detail": "Specific description of the mistake with trade numbers", "fix": "Concrete action to fix this"},
+    {"title": "Short error name", "severity": "HIGH | MEDIUM | LOW", "detail": "Specific description of the mistake with trade numbers", "fix": "Concrete action to fix this"}
+  ],
+  "patternInsights": [
+    "Insight about a behavioural or technical pattern observed across trades",
+    "Another pattern insight"
+  ],
+  "emotionAnalysis": "Analysis of how emotion states (FOMO, REVENGE, CALM etc.) correlated with results. Be specific about which emotion states led to which outcomes.",
+  "riskManagement": "Assessment of position sizing, stop placement, risk % consistency. Flag anything dangerous.",
+  "topPriorityFix": "The single most important thing this trader must fix immediately. One sentence, direct and specific.",
+  "nextWeekFocus": ["Specific focus area 1", "Specific focus area 2", "Specific focus area 3"]
+}
+
+Be brutally honest but constructive. Reference specific trades by number. No generic advice.`;
+
+      const completion = await openai.chat.completions.create({
+        model: "gpt-5.2",
+        messages: [{ role: "user", content: prompt }],
+        response_format: { type: "json_object" },
+        max_completion_tokens: 8192,
+      });
+
+      const reviewText = completion.choices[0]?.message?.content ?? "{}";
+      const review = JSON.parse(reviewText);
+
+      const periodLabel = period === "week" ? "Weekly" : "Monthly";
+      const now = new Date();
+      const weekStart = new Date(now);
+      weekStart.setDate(now.getDate() - 7);
+      const dateRange = `${weekStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
+
+      res.json({
+        success: true,
+        period: periodLabel,
+        dateRange,
+        tradesAnalysed: closed.length,
+        stats: { wins, losses, winRate: Math.round(winRate * 10) / 10, totalR: Math.round(totalR * 100) / 100, avgR: Math.round(avgR * 100) / 100 },
+        review,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("Trade review error:", error);
+      res.status(500).json({ success: false, error: "Failed to generate trade review" });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
