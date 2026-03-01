@@ -148,9 +148,6 @@ function serveLandingPage({
   const baseUrl = `${protocol}://${host}`;
   const expsUrl = `${host}`;
 
-  log(`baseUrl`, baseUrl);
-  log(`expsUrl`, expsUrl);
-
   const html = landingPageTemplate
     .replace(/BASE_URL_PLACEHOLDER/g, baseUrl)
     .replace(/EXPS_URL_PLACEHOLDER/g, expsUrl)
@@ -158,6 +155,12 @@ function serveLandingPage({
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(200).send(html);
+}
+
+function setupHealthCheck(app: express.Application) {
+  app.get("/health", (_req: Request, res: Response) => {
+    res.status(200).json({ ok: true });
+  });
 }
 
 function configureExpoAndLanding(app: express.Application) {
@@ -228,6 +231,7 @@ function setupErrorHandler(app: express.Application) {
 (async () => {
   setupCors(app);
   setupBodyParsing(app);
+  setupHealthCheck(app);
   setupRequestLogging(app);
 
   configureExpoAndLanding(app);
