@@ -1,7 +1,17 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, ReactNode } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-export type TriggerType = "PRICE_LEVEL" | "BREAKOUT" | "VOLUME_SPIKE" | "TREND_REVERSAL";
+export type TriggerType =
+  | "PRICE_LEVEL"
+  | "ORDER_BLOCK"
+  | "SUPPLY_ZONE"
+  | "DEMAND_ZONE"
+  | "SUPPORT"
+  | "RESISTANCE"
+  | "FVG"
+  | "LIQUIDITY"
+  | "BREAKOUT"
+  | "TREND_REVERSAL";
 
 export interface Alert {
   id: string;

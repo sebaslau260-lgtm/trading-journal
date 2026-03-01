@@ -17,35 +17,73 @@ import { useTrades, Direction, AssetClass, EmotionTag, TradeStatus } from "@/con
 
 const DIRECTIONS: Direction[] = ["LONG", "SHORT"];
 const ASSET_CLASSES: AssetClass[] = ["EQUITY", "FOREX", "CRYPTO", "FUTURES", "OPTIONS", "INDEX", "COMMODITY"];
+
+const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
+  EQUITY: "Stocks",
+  FOREX: "FX",
+  CRYPTO: "Crypto",
+  FUTURES: "Futures",
+  OPTIONS: "Options",
+  INDEX: "Indices",
+  COMMODITY: "Commodities",
+};
+
+const SIZE_LABELS: Record<AssetClass, string> = {
+  EQUITY: "Shares",
+  FOREX: "Lots",
+  CRYPTO: "Units",
+  FUTURES: "Contracts",
+  OPTIONS: "Contracts",
+  INDEX: "Units",
+  COMMODITY: "Contracts",
+};
+
 const EMOTIONS: EmotionTag[] = ["CALM", "CONFIDENT", "DISCIPLINED", "ANXIOUS", "FOMO", "REVENGE"];
-const TIMEFRAMES = ["1m", "5m", "15m", "1H", "4H", "Daily", "Weekly"];
-const STRATEGIES = ["Breakout", "Pullback", "Reversal", "Trend Follow", "Scalp", "Swing", "Other"];
+const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1H", "2H", "4H", "1D", "1W"];
+
+const STRATEGIES = [
+  "Order Block",
+  "FVG",
+  "BOS/CHoCH",
+  "Liquidity Sweep",
+  "Breakout",
+  "Pullback",
+  "Trend Follow",
+  "Reversal",
+  "VWAP",
+  "EMA Bounce",
+  "Fibonacci",
+  "Supply/Demand",
+  "Scalp",
+  "Swing",
+];
 
 const SYMBOL_SUGGESTIONS: Record<AssetClass, string[]> = {
-  EQUITY: ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "META", "SPY", "QQQ", "AMD", "GOOGL"],
-  FOREX: ["EUR/USD", "GBP/USD", "USD/JPY", "USD/CAD", "AUD/USD", "NZD/USD", "EUR/GBP", "USD/CHF", "GBP/JPY", "EUR/JPY"],
-  CRYPTO: ["BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "BNB/USDT", "DOGE/USDT", "ADA/USDT", "AVAX/USDT", "LINK/USDT", "DOT/USDT"],
-  FUTURES: ["NQ", "ES", "YM", "RTY", "CL", "GC", "SI", "NG", "ZB", "6E"],
-  OPTIONS: ["SPY", "QQQ", "AAPL", "TSLA", "SPX", "NVDA", "AMD", "AMZN", "IWM", "VIX"],
-  INDEX: ["SPX", "NDX", "DJI", "RUT", "DAX", "FTSE", "NIKKEI", "HSI", "CAC40", "ASX200"],
-  COMMODITY: ["GOLD", "SILVER", "OIL", "NAT GAS", "COPPER", "WHEAT", "CORN", "COFFEE", "COCOA", "PLATINUM"],
+  EQUITY:    ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "META", "SPY", "QQQ", "AMD", "GOOGL"],
+  FOREX:     ["EURUSD", "GBPUSD", "USDJPY", "USDCAD", "AUDUSD", "NZDUSD", "EURGBP", "USDCHF", "GBPJPY", "EURJPY"],
+  CRYPTO:    ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT"],
+  FUTURES:   ["NQ1!", "ES1!", "YM1!", "RTY1!", "CL1!", "GC1!", "SI1!", "NG1!", "ZB1!", "6E1!"],
+  OPTIONS:   ["SPY", "QQQ", "AAPL", "TSLA", "SPX", "NVDA", "AMD", "AMZN", "IWM", "VIX"],
+  INDEX:     ["SPX", "US100", "US30", "US2000", "DE40", "UK100", "JP225", "HK50", "FR40", "AU200"],
+  COMMODITY: ["GOLD", "SILVER", "USOIL", "NATGAS", "COPPER", "WHEAT", "CORN", "COFFEE", "COCOA", "PLATINUM"],
 };
 
 const SYMBOL_PLACEHOLDERS: Record<AssetClass, string> = {
-  EQUITY: "e.g. AAPL, TSLA, SPY",
-  FOREX: "e.g. EUR/USD, GBP/JPY",
-  CRYPTO: "e.g. BTC/USDT, ETH/USDT",
-  FUTURES: "e.g. NQ, ES, CL",
-  OPTIONS: "e.g. SPY, QQQ, SPX",
-  INDEX: "e.g. SPX, NDX, DAX",
-  COMMODITY: "e.g. GOLD, OIL, SILVER",
+  EQUITY:    "e.g. AAPL, TSLA, SPY",
+  FOREX:     "e.g. EURUSD, GBPJPY",
+  CRYPTO:    "e.g. BTCUSDT, ETHUSDT",
+  FUTURES:   "e.g. NQ1!, ES1!, CL1!",
+  OPTIONS:   "e.g. SPY, QQQ, SPX",
+  INDEX:     "e.g. SPX, US100, DE40",
+  COMMODITY: "e.g. GOLD, USOIL, SILVER",
 };
 
-function SegmentedControl<T extends string>({ options, value, onChange, colorFn }: {
+function SegmentedControl<T extends string>({ options, value, onChange, colorFn, labelFn }: {
   options: T[];
   value: T;
   onChange: (v: T) => void;
   colorFn?: (v: T) => string;
+  labelFn?: (v: T) => string;
 }) {
   return (
     <View style={sc.row}>
@@ -58,7 +96,7 @@ function SegmentedControl<T extends string>({ options, value, onChange, colorFn 
             style={[sc.btn, isActive && { backgroundColor: `${activeColor}20`, borderColor: activeColor }]}
             onPress={() => { Haptics.selectionAsync(); onChange(o); }}
           >
-            <Text style={[sc.txt, isActive && { color: activeColor }]}>{o}</Text>
+            <Text style={[sc.txt, isActive && { color: activeColor }]}>{labelFn ? labelFn(o) : o}</Text>
           </Pressable>
         );
       })}
@@ -79,10 +117,11 @@ const sc = StyleSheet.create({
   txt: { fontFamily: "DMSans_500Medium", fontSize: 12, color: Colors.textSecondary },
 });
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }) {
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
+      {sub ? <Text style={styles.fieldSub}>{sub}</Text> : null}
       {children}
     </View>
   );
@@ -118,7 +157,7 @@ export default function TradeModal() {
   const [size, setSize] = useState("");
   const [riskPct, setRiskPct] = useState("1");
   const [strategy, setStrategy] = useState(STRATEGIES[0]);
-  const [timeframe, setTimeframe] = useState(TIMEFRAMES[3]);
+  const [timeframe, setTimeframe] = useState("4H");
   const [notes, setNotes] = useState("");
 
   const canSubmit = symbol.trim() && entry && stop && size;
@@ -163,6 +202,8 @@ export default function TradeModal() {
     router.back();
   };
 
+  const sizeLabel = SIZE_LABELS[assetClass];
+
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
@@ -191,6 +232,15 @@ export default function TradeModal() {
             value={status}
             onChange={setStatus}
             colorFn={v => v === "OPEN" ? Colors.accent : Colors.profit}
+          />
+        </Field>
+
+        <Field label="Asset Class">
+          <SegmentedControl
+            options={ASSET_CLASSES}
+            value={assetClass}
+            onChange={(v) => { setAssetClass(v); setSymbol(""); }}
+            labelFn={(v) => ASSET_CLASS_LABELS[v]}
           />
         </Field>
 
@@ -226,42 +276,42 @@ export default function TradeModal() {
           />
         </Field>
 
-        <Field label="Asset Class">
-          <SegmentedControl
-            options={ASSET_CLASSES}
-            value={assetClass}
-            onChange={(v) => { setAssetClass(v); setSymbol(""); }}
-          />
-        </Field>
-
         <View style={styles.row}>
           <View style={styles.halfField}>
-            <Text style={styles.fieldLabel}>Entry Price</Text>
+            <Text style={styles.fieldLabel}>Entry</Text>
             <NumInput value={entry} onChange={setEntry} />
           </View>
           <View style={styles.halfField}>
-            <Text style={styles.fieldLabel}>Stop Loss</Text>
-            <NumInput value={stop} onChange={setStop} placeholder="SL" />
+            <Text style={styles.fieldLabel}>SL (Stop Loss)</Text>
+            <NumInput value={stop} onChange={setStop} placeholder="0.00" />
           </View>
         </View>
 
         {status === "CLOSED" ? (
           <View style={styles.row}>
             <View style={styles.halfField}>
-              <Text style={styles.fieldLabel}>Exit Price</Text>
+              <Text style={styles.fieldLabel}>Exit</Text>
               <NumInput value={exit} onChange={setExit} />
             </View>
             <View style={styles.halfField}>
-              <Text style={styles.fieldLabel}>Target (opt.)</Text>
+              <Text style={styles.fieldLabel}>TP (Take Profit)</Text>
               <NumInput value={target} onChange={setTarget} />
             </View>
           </View>
-        ) : null}
+        ) : (
+          <View style={styles.row}>
+            <View style={styles.halfField}>
+              <Text style={styles.fieldLabel}>TP (Take Profit)</Text>
+              <NumInput value={target} onChange={setTarget} />
+            </View>
+            <View style={styles.halfField} />
+          </View>
+        )}
 
         <View style={styles.row}>
           <View style={styles.halfField}>
-            <Text style={styles.fieldLabel}>Position Size</Text>
-            <NumInput value={size} onChange={setSize} placeholder="Shares/Units" />
+            <Text style={styles.fieldLabel}>{sizeLabel}</Text>
+            <NumInput value={size} onChange={setSize} placeholder="0" />
           </View>
           <View style={styles.halfField}>
             <Text style={styles.fieldLabel}>Risk %</Text>
@@ -269,7 +319,7 @@ export default function TradeModal() {
           </View>
         </View>
 
-        <Field label="Strategy">
+        <Field label="Strategy / Setup">
           <SegmentedControl options={STRATEGIES} value={strategy} onChange={setStrategy} />
         </Field>
 
@@ -286,12 +336,12 @@ export default function TradeModal() {
           />
         </Field>
 
-        <Field label="Notes">
+        <Field label="Notes / Trade Rationale">
           <TextInput
             style={[styles.input, styles.textArea]}
             value={notes}
             onChangeText={setNotes}
-            placeholder="Trade rationale, observations..."
+            placeholder="Entry reason, key levels, confluence..."
             placeholderTextColor={Colors.textMuted}
             multiline
             numberOfLines={4}
@@ -333,6 +383,12 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     letterSpacing: 0.5,
     textTransform: "uppercase",
+    marginBottom: 8,
+  },
+  fieldSub: {
+    fontFamily: "DMSans_400Regular",
+    fontSize: 11,
+    color: Colors.textMuted,
     marginBottom: 8,
   },
   input: {

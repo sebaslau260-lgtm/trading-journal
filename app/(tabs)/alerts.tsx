@@ -18,10 +18,29 @@ import Colors from "@/constants/colors";
 import { useAlerts, Alert as AlertType, TriggerType } from "@/contexts/AlertContext";
 
 const TRIGGER_ICONS: Record<TriggerType, string> = {
-  PRICE_LEVEL: "flag",
-  BREAKOUT: "trending-up",
-  VOLUME_SPIKE: "bar-chart",
-  TREND_REVERSAL: "repeat",
+  PRICE_LEVEL:    "alert-circle-outline",
+  ORDER_BLOCK:    "layers-outline",
+  SUPPLY_ZONE:    "trending-down-outline",
+  DEMAND_ZONE:    "trending-up-outline",
+  FVG:            "git-merge-outline",
+  LIQUIDITY:      "water-outline",
+  SUPPORT:        "remove-outline",
+  RESISTANCE:     "remove-outline",
+  BREAKOUT:       "flash-outline",
+  TREND_REVERSAL: "refresh-outline",
+};
+
+const TRIGGER_LABELS: Record<TriggerType, string> = {
+  PRICE_LEVEL:    "Price Alert",
+  ORDER_BLOCK:    "Order Block",
+  SUPPLY_ZONE:    "Supply Zone",
+  DEMAND_ZONE:    "Demand Zone",
+  FVG:            "Fair Value Gap",
+  LIQUIDITY:      "Liquidity",
+  SUPPORT:        "Support",
+  RESISTANCE:     "Resistance",
+  BREAKOUT:       "Breakout",
+  TREND_REVERSAL: "Trend Reversal",
 };
 
 function QualityBar({ score }: { score: number }) {
@@ -59,7 +78,7 @@ function AlertCard({ alert, onToggle, onDelete }: { alert: AlertType; onToggle: 
           </View>
           <View style={styles.cardInfo}>
             <Text style={[styles.symbol, !alert.isActive && styles.dimmed]}>{alert.assetSymbol}</Text>
-            <Text style={styles.triggerType}>{alert.triggerType.replace("_", " ")}</Text>
+            <Text style={styles.triggerType}>{TRIGGER_LABELS[alert.triggerType] ?? alert.triggerType.replace(/_/g, " ")}</Text>
           </View>
           <View style={styles.cardRight}>
             <Text style={[styles.price, !alert.isActive && styles.dimmed]}>${alert.priceLevel.toFixed(2)}</Text>
@@ -74,7 +93,7 @@ function AlertCard({ alert, onToggle, onDelete }: { alert: AlertType; onToggle: 
         </View>
 
         <View style={styles.qualityRow}>
-          <Text style={[styles.qualityLabel, { color: qualColor }]}>Quality {alert.qualityScore}/100</Text>
+          <Text style={[styles.qualityLabel, { color: qualColor }]}>Confluence {alert.qualityScore}/100</Text>
           <QualityBar score={alert.qualityScore} />
         </View>
 
