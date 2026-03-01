@@ -2,10 +2,21 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "node:http";
 import OpenAI from "openai";
 
-const openai = new OpenAI({
-  apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-});
+let _openai: OpenAI | null = null;
+
+function getOpenAIClient(): OpenAI {
+  if (!_openai) {
+    const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      throw new Error("OpenAI API credentials missing: set AI_INTEGRATIONS_OPENAI_API_KEY or OPENAI_API_KEY");
+    }
+    _openai = new OpenAI({
+      apiKey,
+      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+    });
+  }
+  return _openai;
+}
 
 const MARKET_SYMBOLS = [
   { symbol: "^GSPC", label: "S&P 500", short: "SPX" },
@@ -104,7 +115,7 @@ Write a concise, high-signal daily market summary in this exact JSON format:
 
 Be direct, insightful, and specific. No generic commentary. Think like a seasoned prop trader.`;
 
-      const completion = await openai.chat.completions.create({
+      const completion = await getOpenAIClient().chat.completions.create({
         model: "gpt-5.2",
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
@@ -236,7 +247,7 @@ Analyse these trades thoroughly and respond in this exact JSON format:
 
 Be brutally honest but constructive. Reference specific trades by number. No generic advice.`;
 
-      const completion = await openai.chat.completions.create({
+      const completion = await getOpenAIClient().chat.completions.create({
         model: "gpt-5.2",
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
