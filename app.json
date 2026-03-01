@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "EDGE OS",
-    "slug": "edge-os",
+    "name": "Trade Daily",
+    "slug": "tradedaily",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "edgeos",
+    "scheme": "tradedaily",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
@@ -15,10 +15,10 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.edgeos.journal"
+      "bundleIdentifier": "com.tradedaily.app"
     },
     "android": {
-      "package": "com.edgeos.journal",
+      "package": "com.tradedaily.app",
       "adaptiveIcon": {
         "backgroundColor": "#0A0E1A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
