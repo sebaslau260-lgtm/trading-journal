@@ -1,0 +1,280 @@
+1. System Architecture Overview
+1.1 High-Level Architecture
+Mobile App (iOS + Android)
+        ↓
+API Gateway
+        ↓
+Microservices Layer
+        ↓
+Database + Event Store + Analytics Engine
+        ↓
+Market Data Providers + Broker APIs
+2. Frontend Architecture
+2.1 Framework
+React Native (single shared codebase)
+TypeScript enforced
+Redux or Zustand for state management
+React Navigation (tab-based structure)
+Dark-mode first UI system
+Modular component design
+2.2 Mobile App Structure
+Core Navigation Tabs
+Home
+Alerts
+Journal
+Analytics
+After-Close
+2.3 State Layers
+Local State
+UI state
+Draft trade logging
+Temporary rule edits
+Remote State (API-driven)
+User account data
+Trades
+Alerts
+Rule configurations
+Analytics summaries
+Offline Handling
+Trade logging must function offline
+Queue sync when connection restored
+Conflict resolution policy: last-write-wins with server validation
+3. Backend Architecture
+3.1 Core Design Principles
+Event-driven architecture
+Stateless microservices
+Horizontal scalability
+Strict service isolation
+Clear service boundaries
+3.2 Core Microservices
+3.2.1 User Service
+Responsibilities:
+Authentication (OAuth + JWT)
+Subscription status
+Account settings
+Base currency management
+Timezone detection
+Database Tables:
+users
+subscriptions
+preferences
+3.2.2 Trade Service
+Responsibilities:
+Manual trade creation
+API-imported trade ingestion
+Trade normalization
+R calculation
+Risk % calculation
+Trade Schema:
+trade_id
+user_id
+asset_symbol
+asset_class
+direction
+entry_price
+exit_price
+stop_loss
+target
+position_size
+risk_percent
+r_multiple
+strategy_tag
+timeframe
+emotion_tag
+notes
+timestamp_open
+timestamp_close
+is_api_imported
+Trade events must emit:
+TRADE_CREATED
+TRADE_UPDATED
+TRADE_CLOSED
+These events feed analytics + rule engine.
+3.2.3 Alert Service
+Responsibilities:
+Store alert definitions
+Evaluate trigger conditions
+Compute alert quality score
+Send push notifications
+Alert Schema:
+alert_id
+user_id
+asset_symbol
+trigger_type
+price_level
+volume_condition
+trend_filter
+time_filter
+regime_filter
+quality_threshold
+is_active
+Alert evaluation engine runs:
+Real-time for price events
+Batched re-evaluation on regime updates
+3.2.4 Rule Engine Service (Advisory)
+Responsibilities:
+Evaluate trades against active rules
+Log violations
+Update discipline score
+Emit RULE_VIOLATION events
+Rule Schema:
+rule_id
+user_id
+rule_type
+parameters_json
+is_active
+Violation Schema:
+violation_id
+trade_id
+rule_id
+severity_level
+timestamp
+3.2.5 Analytics Service
+Responsibilities:
+Compute metrics
+Aggregate performance by:
+Strategy
+Regime
+Time-of-day
+Asset class
+Compliance state
+Calculate expectancy
+Compute drawdown
+Analytics must be:
+Incremental
+Event-driven
+Cached per user
+3.2.6 Regime Detection Service
+Responsibilities:
+Classify asset state:
+Trending
+Range-bound
+Expansion
+High volatility
+Low volatility
+Inputs:
+ATR
+Moving average slope
+Range breakout detection
+Volatility percentile
+Outputs:
+Regime label
+Regime confidence score
+3.2.7 Insight Generator Service
+Responsibilities:
+Analyze behavioral leaks
+Compare compliant vs non-compliant trades
+Generate structured insight cards
+Example Output:
+{
+  type: "performance_delta",
+  title: "Risk Increase After Loss",
+  message: "Your expectancy drops 0.6R when increasing size after a loss."
+}
+4. Market Data Infrastructure
+4.1 Data Ingestion
+Use consolidated global market data provider(s).
+Requirements:
+Websocket real-time feeds
+REST fallback
+Symbol normalization layer
+4.2 Symbol Normalization Layer
+Must handle:
+US equities
+EU equities
+Forex
+Futures
+Crypto
+Internal format:
+ASSET_CLASS:SYMBOL:EXCHANGE
+Example:
+EQUITY:AAPL:NASDAQ
+CRYPTO:BTCUSDT:BINANCE
+FOREX:EURUSD:FX
+5. Broker API Integration
+5.1 Integration Layer
+Separate microservice:
+Broker Connector Service
+Responsibilities:
+OAuth flow
+Token encryption
+Trade import polling
+Error handling
+Mapping broker trade schema → internal schema
+Never allow broker APIs to affect core journal performance.
+6. Multi-Currency Engine
+6.1 Requirements
+User base currency setting
+FX conversion at trade close timestamp
+Historical FX rate storage
+Equity normalization
+All analytics stored in base currency equivalent.
+7. Database Design
+7.1 Storage
+PostgreSQL (primary relational DB)
+Redis (caching)
+S3-compatible storage (screenshots)
+Event store (Kafka or similar event streaming system)
+7.2 Performance Considerations
+Index trades by user_id + timestamp
+Cache analytics summaries
+Avoid full table scans
+Partition by user_id for scaling
+8. Push Notification System
+Requirements:
+iOS APNs
+Android FCM
+Notification throttling
+Alert deduplication
+Quiet hours support
+9. Security Architecture
+JWT-based authentication
+Encrypted broker tokens (AES-256)
+HTTPS enforced
+Role-based internal access
+Trade data encrypted at rest
+Rate limiting on API
+10. Scalability Targets
+Initial target:
+10,000 active users
+1M+ trades stored
+Real-time alerts < 300ms latency
+Analytics refresh < 1 second
+Future:
+100k+ users horizontal scaling
+11. Observability & Monitoring
+Must implement:
+Centralized logging
+Error tracking
+Service health checks
+API latency tracking
+Alert failure monitoring
+Rule engine performance metrics
+12. Deployment Strategy
+CI/CD pipeline
+Staging environment
+Production environment
+Blue-green deployment
+Feature flags for new modules
+13. Future Expansion Hooks
+Architecture must support:
+Advanced IF/THEN rule builder
+Monte Carlo simulation engine
+Portfolio-level correlation modeling
+Team accounts
+Web dashboard version
+AI fine-tuned performance modeling
+Final Technical Summary
+EDGE OS v1 must deliver:
+Global multi-asset support
+Manual + API journaling
+Advisory rule engine
+Regime classification
+Smart POI alerts
+Analytics engine
+Insight generation layer
+Scalable cloud backend
+Mobile-first UX
+Built clean.
+Built modular.
+Built for expansion.
