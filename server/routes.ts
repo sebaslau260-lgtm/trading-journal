@@ -267,6 +267,91 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
     }
   });
 
+  // ── TradingView Webhook Integration ──────────────────────────────────────
+  // In-memory store (resets on restart; acceptable for MVP)
+  interface TVWebhookAlert {
+    id: string;
+    receivedAt: string;
+    symbol: string;
+    action: "BUY" | "SELL" | "ALERT" | null;
+    price: number | null;
+    stopLoss: number | null;
+    takeProfit: number | null;
+    timeframe: string | null;
+    strategy: string | null;
+    type: "TRADE" | "ALERT";
+    raw: Record<string, unknown>;
+  }
+
+  const tvAlerts: TVWebhookAlert[] = [];
+
+  function normalizeTVAction(v: unknown): "BUY" | "SELL" | "ALERT" | null {
+    if (typeof v !== "string") return null;
+    const s = v.toLowerCase();
+    if (s === "buy" || s === "long") return "BUY";
+    if (s === "sell" || s === "short") return "SELL";
+    if (s === "alert") return "ALERT";
+    return null;
+  }
+
+  function parseNum(v: unknown): number | null {
+    const n = Number(v);
+    return isNaN(n) || v === null || v === undefined || v === "" ? null : n;
+  }
+
+  // POST /api/tradingview/webhook — called by TradingView
+  app.post("/api/tradingview/webhook", (req: Request, res: Response) => {
+    try {
+      const body: Record<string, unknown> = req.body ?? {};
+      const symbol = String(body.symbol ?? body.ticker ?? "").toUpperCase() || null;
+      if (!symbol) return res.status(400).json({ ok: false, error: "symbol/ticker required" });
+
+      const action = normalizeTVAction(body.action ?? body.side ?? body.signal);
+      const price = parseNum(body.price ?? body.close ?? body.entry);
+      const stopLoss = parseNum(body.stop_loss ?? body.sl ?? body.stop);
+      const takeProfit = parseNum(body.take_profit ?? body.tp ?? body.target);
+      const timeframe = body.timeframe ? String(body.timeframe) : null;
+      const strategy = body.strategy ? String(body.strategy) : null;
+      const type: "TRADE" | "ALERT" = String(body.type ?? "").toUpperCase() === "ALERT" ? "ALERT" : "TRADE";
+
+      const alert: TVWebhookAlert = {
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
+        receivedAt: new Date().toISOString(),
+        symbol,
+        action,
+        price,
+        stopLoss,
+        takeProfit,
+        timeframe,
+        strategy,
+        type,
+        raw: body,
+      };
+
+      tvAlerts.unshift(alert);
+      if (tvAlerts.length > 100) tvAlerts.pop(); // cap at 100
+
+      console.log(`[TV Webhook] ${type} alert received: ${action ?? "ALERT"} ${symbol} @ ${price}`);
+      res.json({ ok: true, id: alert.id });
+    } catch (err) {
+      console.error("[TV Webhook] Error:", err);
+      res.status(500).json({ ok: false, error: "Internal error" });
+    }
+  });
+
+  // GET /api/tradingview/pending — app polls this
+  app.get("/api/tradingview/pending", (_req: Request, res: Response) => {
+    res.json({ ok: true, alerts: tvAlerts });
+  });
+
+  // DELETE /api/tradingview/pending/:id — dismiss after import
+  app.delete("/api/tradingview/pending/:id", (req: Request, res: Response) => {
+    const idx = tvAlerts.findIndex(a => a.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ ok: false, error: "Not found" });
+    tvAlerts.splice(idx, 1);
+    res.json({ ok: true });
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }

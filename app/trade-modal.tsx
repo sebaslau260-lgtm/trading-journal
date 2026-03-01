@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { useTrades, Direction, AssetClass, EmotionTag, TradeStatus } from "@/contexts/TradeContext";
@@ -144,20 +144,35 @@ function NumInput({ value, onChange, placeholder }: { value: string; onChange: (
 export default function TradeModal() {
   const insets = useSafeAreaInsets();
   const { addTrade } = useTrades();
+  const params = useLocalSearchParams<{
+    tvSymbol?: string;
+    tvDirection?: string;
+    tvEntry?: string;
+    tvSl?: string;
+    tvTp?: string;
+    tvTimeframe?: string;
+    tvStrategy?: string;
+  }>();
 
-  const [direction, setDirection] = useState<Direction>("LONG");
+  const tvDirection: Direction = params.tvDirection === "SHORT" ? "SHORT" : "LONG";
+  const tvStrategy = params.tvStrategy && STRATEGIES.includes(params.tvStrategy) ? params.tvStrategy : STRATEGIES[0];
+  const tvTimeframe = params.tvTimeframe && TIMEFRAMES.includes(params.tvTimeframe) ? params.tvTimeframe : "4H";
+
+  const fromTV = !!params.tvSymbol;
+
+  const [direction, setDirection] = useState<Direction>(fromTV ? tvDirection : "LONG");
   const [assetClass, setAssetClass] = useState<AssetClass>("EQUITY");
   const [emotion, setEmotion] = useState<EmotionTag>("CALM");
   const [status, setStatus] = useState<TradeStatus>("CLOSED");
-  const [symbol, setSymbol] = useState("");
-  const [entry, setEntry] = useState("");
+  const [symbol, setSymbol] = useState(params.tvSymbol ?? "");
+  const [entry, setEntry] = useState(params.tvEntry ?? "");
   const [exit, setExit] = useState("");
-  const [stop, setStop] = useState("");
-  const [target, setTarget] = useState("");
+  const [stop, setStop] = useState(params.tvSl ?? "");
+  const [target, setTarget] = useState(params.tvTp ?? "");
   const [size, setSize] = useState("");
   const [riskPct, setRiskPct] = useState("1");
-  const [strategy, setStrategy] = useState(STRATEGIES[0]);
-  const [timeframe, setTimeframe] = useState("4H");
+  const [strategy, setStrategy] = useState(tvStrategy);
+  const [timeframe, setTimeframe] = useState(tvTimeframe);
   const [notes, setNotes] = useState("");
 
   const canSubmit = symbol.trim() && entry && stop && size;
@@ -226,6 +241,15 @@ export default function TradeModal() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        {fromTV && (
+          <View style={styles.tvBanner}>
+            <View style={styles.tvBannerBadge}>
+              <Text style={styles.tvBannerBadgeText}>TV</Text>
+            </View>
+            <Text style={styles.tvBannerText}>Pre-filled from TradingView alert</Text>
+          </View>
+        )}
+
         <Field label="Status">
           <SegmentedControl
             options={["OPEN", "CLOSED"] as TradeStatus[]}
@@ -420,4 +444,24 @@ const styles = StyleSheet.create({
   },
   chipText: { fontFamily: "DMSans_400Regular", fontSize: 11, color: Colors.textSecondary },
   chipTextActive: { color: Colors.accent, fontFamily: "DMSans_500Medium" },
+  tvBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#2962FF15",
+    borderWidth: 1,
+    borderColor: "#2962FF44",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 20,
+    marginTop: 8,
+  },
+  tvBannerBadge: {
+    backgroundColor: "#2962FF",
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  tvBannerBadgeText: { fontFamily: "DMSans_700Bold", fontSize: 11, color: "#fff" },
+  tvBannerText: { fontFamily: "DMSans_400Regular", fontSize: 13, color: "#2962FF" },
 });
