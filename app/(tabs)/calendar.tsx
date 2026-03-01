@@ -40,6 +40,22 @@ const CATEGORY_LABEL: Record<string, string> = {
   crrnt: "Current Acct", govn: "Government", energy: "Energy",
 };
 
+type MarketKey = "ALL" | "USD" | "EUR" | "GBP" | "JPY" | "AUD" | "CAD" | "CHF" | "CNY";
+
+const MARKET_FILTERS: Record<MarketKey, { label: string; flag: string; countries: string[] }> = {
+  ALL: { label: "All",     flag: "🌐", countries: ["US","EU","GB","CN","JP","CA","AU","CH","DE","FR"] },
+  USD: { label: "USD",     flag: "🇺🇸", countries: ["US"] },
+  EUR: { label: "EUR",     flag: "🇪🇺", countries: ["EU","DE","FR"] },
+  GBP: { label: "GBP",    flag: "🇬🇧", countries: ["GB"] },
+  JPY: { label: "JPY",    flag: "🇯🇵", countries: ["JP"] },
+  AUD: { label: "AUD",    flag: "🇦🇺", countries: ["AU"] },
+  CAD: { label: "CAD",    flag: "🇨🇦", countries: ["CA"] },
+  CHF: { label: "CHF",    flag: "🇨🇭", countries: ["CH"] },
+  CNY: { label: "CNY",    flag: "🇨🇳", countries: ["CN"] },
+};
+
+const MARKET_ORDER: MarketKey[] = ["ALL","USD","EUR","GBP","JPY","AUD","CAD","CHF","CNY"];
+
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -238,6 +254,7 @@ export default function CalendarScreen() {
   const [month, setMonth] = useState(today.getMonth());
   const [selectedDay, setSelectedDay] = useState<number | null>(today.getDate());
   const [importanceFilter, setImportanceFilter] = useState<"ALL" | "HIGH" | "MEDIUM">("ALL");
+  const [marketFilter, setMarketFilter] = useState<MarketKey>("ALL");
 
   const fromDate = `${year}-${String(month + 1).padStart(2, "0")}-01`;
   const lastDay = new Date(year, month + 1, 0).getDate();
@@ -257,11 +274,17 @@ export default function CalendarScreen() {
 
   const allEvents = data?.events ?? [];
 
+  const allowedCountries = useMemo(
+    () => new Set(MARKET_FILTERS[marketFilter].countries),
+    [marketFilter]
+  );
+
   const filteredEvents = useMemo(() => {
-    if (importanceFilter === "HIGH") return allEvents.filter(e => e.importance === 1);
-    if (importanceFilter === "MEDIUM") return allEvents.filter(e => e.importance >= 0);
-    return allEvents;
-  }, [allEvents, importanceFilter]);
+    let events = allEvents.filter(e => allowedCountries.has(e.country));
+    if (importanceFilter === "HIGH") events = events.filter(e => e.importance === 1);
+    if (importanceFilter === "MEDIUM") events = events.filter(e => e.importance >= 0);
+    return events;
+  }, [allEvents, importanceFilter, allowedCountries]);
 
   const eventsByDay = useMemo(() => {
     const map: Record<string, CalendarEvent[]> = {};
@@ -296,7 +319,8 @@ export default function CalendarScreen() {
     setSelectedDay(today.getDate());
   }, []);
 
-  const highCount = allEvents.filter(e => e.importance === 1).length;
+  const highCount = filteredEvents.filter(e => e.importance === 1).length;
+  const marketLabel = MARKET_FILTERS[marketFilter].label;
 
   return (
     <ScrollView
@@ -310,7 +334,7 @@ export default function CalendarScreen() {
           <Text style={styles.title}>Economic Calendar</Text>
           {!isLoading && !isError && (
             <Text style={styles.subtitle}>
-              {highCount} high-impact event{highCount !== 1 ? "s" : ""} this month
+              {highCount} high-impact · {marketFilter === "ALL" ? "All markets" : `${MARKET_FILTERS[marketFilter].flag} ${marketLabel}`}
             </Text>
           )}
         </View>
@@ -346,6 +370,28 @@ export default function CalendarScreen() {
         ))}
         <ImpactLegend />
       </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.marketFilterScroll}
+        contentContainerStyle={styles.marketFilterContent}
+      >
+        {MARKET_ORDER.map(key => {
+          const m = MARKET_FILTERS[key];
+          const isActive = marketFilter === key;
+          return (
+            <Pressable
+              key={key}
+              style={[styles.marketBtn, isActive && styles.marketBtnActive]}
+              onPress={() => setMarketFilter(key)}
+            >
+              <Text style={styles.marketFlag}>{m.flag}</Text>
+              <Text style={[styles.marketLabel, isActive && styles.marketLabelActive]}>{m.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
       {isLoading ? (
         <View style={styles.loadingBox}>
@@ -403,11 +449,13 @@ export default function CalendarScreen() {
 
           {!selectedDay && (
             <View style={styles.upcomingSection}>
-              <Text style={styles.upcomingSectionTitle}>HIGH IMPACT THIS MONTH</Text>
-              {allEvents.filter(e => e.importance === 1).length === 0 ? (
+              <Text style={styles.upcomingSectionTitle}>
+                HIGH IMPACT{marketFilter !== "ALL" ? ` · ${MARKET_FILTERS[marketFilter].flag} ${marketLabel}` : ""}
+              </Text>
+              {filteredEvents.filter(e => e.importance === 1).length === 0 ? (
                 <Text style={styles.noEventsText}>No high-impact events found</Text>
               ) : (
-                allEvents
+                filteredEvents
                   .filter(e => e.importance === 1)
                   .slice(0, 10)
                   .map(event => <EventCard key={event.id} event={event} />)
@@ -482,6 +530,30 @@ const styles = StyleSheet.create({
   filterBtnText: { fontFamily: "DMSans_500Medium", fontSize: 12, color: Colors.textSecondary },
   filterBtnTextActive: { color: Colors.accent },
   legend: { flexDirection: "row", gap: 10, marginLeft: "auto" as any },
+  marketFilterScroll: { marginBottom: 14 },
+  marketFilterContent: { paddingHorizontal: 20, gap: 8 },
+  marketBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 20,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  marketBtnActive: {
+    backgroundColor: Colors.accentDim,
+    borderColor: Colors.accent,
+  },
+  marketFlag: { fontSize: 15 },
+  marketLabel: {
+    fontFamily: "DMSans_700Bold",
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  marketLabelActive: { color: Colors.accent },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
   legendDot: { width: 7, height: 7, borderRadius: 3.5 },
   legendText: { fontFamily: "DMSans_400Regular", fontSize: 10, color: Colors.textMuted },
