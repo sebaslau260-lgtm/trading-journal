@@ -10,6 +10,7 @@ import { useFonts, DMSans_400Regular, DMSans_500Medium, DMSans_700Bold } from "@
 import { TradeProvider } from "@/contexts/TradeContext";
 import { AlertProvider } from "@/contexts/AlertContext";
 import { JournalProvider } from "@/contexts/JournalContext";
+import { SubscriptionProvider } from "@/contexts/SubscriptionContext";
 import Colors from "@/constants/colors";
 
 SplashScreen.preventAutoHideAsync();
@@ -42,6 +43,14 @@ function RootLayoutNav() {
           contentStyle: { backgroundColor: Colors.surface },
         }}
       />
+      <Stack.Screen
+        name="paywall-modal"
+        options={{
+          presentation: "modal",
+          headerShown: false,
+          contentStyle: { backgroundColor: Colors.bg },
+        }}
+      />
     </Stack>
   );
 }
@@ -66,13 +75,15 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <GestureHandlerRootView style={{ flex: 1 }}>
           <KeyboardProvider>
-            <TradeProvider>
-              <AlertProvider>
-                <JournalProvider>
-                  <RootLayoutNav />
-                </JournalProvider>
-              </AlertProvider>
-            </TradeProvider>
+            <SubscriptionProvider>
+              <TradeProvider>
+                <AlertProvider>
+                  <JournalProvider>
+                    <RootLayoutNav />
+                  </JournalProvider>
+                </AlertProvider>
+              </TradeProvider>
+            </SubscriptionProvider>
           </KeyboardProvider>
         </GestureHandlerRootView>
       </QueryClientProvider>

@@ -13,6 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { useTrades, Trade } from "@/contexts/TradeContext";
 import { apiRequest, getApiUrl } from "@/lib/query-client";
+import { ProGate } from "@/components/ProGate";
 
 const VIEWS = ["Overview", "Strategy", "Emotion", "Time", "AI Review"] as const;
 type ViewType = typeof VIEWS[number];
@@ -385,7 +386,9 @@ export default function AnalyticsScreen() {
       </ScrollView>
 
       {view === "AI Review" ? (
-        <AIReviewView trades={trades} />
+        <ProGate feature="AI Weekly Trade Review">
+          <AIReviewView trades={trades} />
+        </ProGate>
       ) : noData ? (
         <View style={styles.emptyState}>
           <Ionicons name="bar-chart-outline" size={48} color={Colors.textMuted} />

@@ -16,6 +16,7 @@ import Colors from "@/constants/colors";
 import { useJournal, DailyReview } from "@/contexts/JournalContext";
 import { useTrades } from "@/contexts/TradeContext";
 import { apiRequest } from "@/lib/query-client";
+import { ProGate } from "@/components/ProGate";
 
 type Regime = "RISK-ON" | "RISK-OFF" | "NEUTRAL" | "VOLATILE";
 type Sentiment = "BULLISH" | "BEARISH" | "NEUTRAL" | "MIXED";
@@ -236,46 +237,48 @@ export default function AfterCloseScreen() {
       </View>
 
       {/* AI Market Summary Section */}
-      {marketData ? (
-        <View style={styles.summaryWrap}>
-          <AISummaryCard data={marketData} />
-          <Pressable style={styles.refreshBtn} onPress={fetchMarketSummary} disabled={loading}>
-            <Ionicons name="refresh" size={14} color={Colors.textSecondary} />
-            <Text style={styles.refreshText}>Regenerate</Text>
+      <ProGate feature="AI Market Summary">
+        {marketData ? (
+          <View style={styles.summaryWrap}>
+            <AISummaryCard data={marketData} />
+            <Pressable style={styles.refreshBtn} onPress={fetchMarketSummary} disabled={loading}>
+              <Ionicons name="refresh" size={14} color={Colors.textSecondary} />
+              <Text style={styles.refreshText}>Regenerate</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            style={styles.summaryTrigger}
+            onPress={fetchMarketSummary}
+            disabled={loading}
+          >
+            {loading ? (
+              <>
+                <ActivityIndicator color={Colors.accent} style={{ marginBottom: 12 }} />
+                <Text style={styles.ctaTitle}>Analyzing markets...</Text>
+                <Text style={styles.ctaSub}>Fetching live data and generating your brief</Text>
+              </>
+            ) : (
+              <>
+                <View style={styles.ctaIconWrap}>
+                  <Ionicons name="sparkles" size={26} color={Colors.accent} />
+                </View>
+                <Text style={styles.ctaTitle}>Get AI Market Summary</Text>
+                <Text style={styles.ctaSub}>
+                  Live market data + GPT analysis of today's session — indices, sectors, regime, and tomorrow's edge
+                </Text>
+                <View style={styles.ctaBtn}>
+                  <Ionicons name="flash" size={16} color={Colors.bg} />
+                  <Text style={styles.ctaBtnText}>Generate Brief</Text>
+                </View>
+              </>
+            )}
+            {error ? (
+              <Text style={styles.errorText}>{error}</Text>
+            ) : null}
           </Pressable>
-        </View>
-      ) : (
-        <Pressable
-          style={styles.summaryTrigger}
-          onPress={fetchMarketSummary}
-          disabled={loading}
-        >
-          {loading ? (
-            <>
-              <ActivityIndicator color={Colors.accent} style={{ marginBottom: 12 }} />
-              <Text style={styles.ctaTitle}>Analyzing markets...</Text>
-              <Text style={styles.ctaSub}>Fetching live data and generating your brief</Text>
-            </>
-          ) : (
-            <>
-              <View style={styles.ctaIconWrap}>
-                <Ionicons name="sparkles" size={26} color={Colors.accent} />
-              </View>
-              <Text style={styles.ctaTitle}>Get AI Market Summary</Text>
-              <Text style={styles.ctaSub}>
-                Live market data + GPT analysis of today's session — indices, sectors, regime, and tomorrow's edge
-              </Text>
-              <View style={styles.ctaBtn}>
-                <Ionicons name="flash" size={16} color={Colors.bg} />
-                <Text style={styles.ctaBtnText}>Generate Brief</Text>
-              </View>
-            </>
-          )}
-          {error ? (
-            <Text style={styles.errorText}>{error}</Text>
-          ) : null}
-        </Pressable>
-      )}
+        )}
+      </ProGate>
 
       {/* Session Review CTA */}
       {!todayReview ? (
