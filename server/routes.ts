@@ -127,6 +127,55 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
     }
   });
 
+  app.get("/api/economic-calendar", async (req: Request, res: Response) => {
+    try {
+      const { from, to } = req.query as { from?: string; to?: string };
+      const now = new Date();
+      const startDate = from ? new Date(from) : new Date(now.getFullYear(), now.getMonth(), 1);
+      const endDate = to ? new Date(to) : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+
+      const fromISO = startDate.toISOString();
+      const toISO = endDate.toISOString();
+
+      const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromISO)}&to=${encodeURIComponent(toISO)}`;
+      const response = await fetch(url, {
+        headers: {
+          "Origin": "https://www.tradingview.com",
+          "Referer": "https://www.tradingview.com/",
+          "User-Agent": "Mozilla/5.0",
+        },
+      });
+
+      if (!response.ok) throw new Error(`TradingView responded ${response.status}`);
+      const data = await response.json() as any;
+
+      const TRACKED_COUNTRIES = new Set(["US", "EU", "GB", "CN", "JP", "CA", "AU", "CH", "DE", "FR"]);
+
+      const events = (data.result ?? [])
+        .filter((e: any) => TRACKED_COUNTRIES.has(e.country) && e.importance >= 0)
+        .map((e: any) => ({
+          id: e.id,
+          title: e.title,
+          country: e.country,
+          date: e.date,
+          importance: e.importance as -1 | 0 | 1,
+          category: e.category,
+          actual: e.actual ?? null,
+          forecast: e.forecastRaw ?? null,
+          previous: e.previousRaw ?? null,
+          unit: e.unit ?? null,
+          scale: e.scale ?? null,
+          comment: e.comment ? e.comment.slice(0, 200) : null,
+        }))
+        .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+      res.json({ success: true, events, count: events.length });
+    } catch (error) {
+      console.error("Economic calendar error:", error);
+      res.status(500).json({ success: false, error: "Failed to fetch economic calendar" });
+    }
+  });
+
   app.post("/api/trade-review", async (req: Request, res: Response) => {
     try {
       const { trades, period = "week" } = req.body;
