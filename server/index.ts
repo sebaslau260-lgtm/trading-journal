@@ -173,8 +173,6 @@ function configureExpoAndLanding(app: express.Application) {
   const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
   const appName = getAppName();
 
-  log("Serving static Expo files with dynamic manifest routing");
-
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith("/api")) {
       return next();
@@ -190,6 +188,10 @@ function configureExpoAndLanding(app: express.Application) {
     }
 
     if (req.path === "/") {
+      const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
+      if (!acceptsHtml) {
+        return res.status(200).json({ ok: true });
+      }
       return serveLandingPage({
         req,
         res,
