@@ -158,37 +158,17 @@ function serveLandingPage({
   res.status(200).send(html);
 }
 
-function setupHealthCheck(app: express.Application) {
-  app.get("/health", (_req: Request, res: Response) => {
-    res.status(200).json({ ok: true });
-  });
-}
-
 function configureExpoAndLanding(app: express.Application) {
-  // Lazily load template and app name only on first HTML request to avoid
-  // blocking file I/O at startup before health checks can respond.
-  let landingPageTemplate: string | null = null;
-  let appName: string | null = null;
-
-  function getLandingTemplate(): string {
-    if (landingPageTemplate === null) {
-      const templatePath = path.resolve(
-        process.cwd(),
-        "server",
-        "templates",
-        "landing-page.html",
-      );
-      landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
-    }
-    return landingPageTemplate;
-  }
-
-  function getCachedAppName(): string {
-    if (appName === null) {
-      appName = getAppName();
-    }
-    return appName;
-  }
+  const templatePath = path.resolve(
+    process.cwd(),
+    "server",
+    "templates",
+    "landing-page.html",
+  );
+  const landingPageTemplate = fs.existsSync(templatePath)
+    ? fs.readFileSync(templatePath, "utf-8")
+    : "";
+  const appName = getAppName();
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith("/api")) {
@@ -206,15 +186,10 @@ function configureExpoAndLanding(app: express.Application) {
 
     if (req.path === "/") {
       const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
-      if (!acceptsHtml) {
+      if (!acceptsHtml || !landingPageTemplate) {
         return res.status(200).json({ ok: true });
       }
-      return serveLandingPage({
-        req,
-        res,
-        landingPageTemplate: getLandingTemplate(),
-        appName: getCachedAppName(),
-      });
+      return serveLandingPage({ req, res, landingPageTemplate, appName });
     }
 
     next();

@@ -412,26 +412,14 @@ function serveLandingPage({
   res.status(200).send(html);
 }
 function configureExpoAndLanding(app2) {
-  let landingPageTemplate = null;
-  let appName = null;
-  function getLandingTemplate() {
-    if (landingPageTemplate === null) {
-      const templatePath = path.resolve(
-        process.cwd(),
-        "server",
-        "templates",
-        "landing-page.html"
-      );
-      landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
-    }
-    return landingPageTemplate;
-  }
-  function getCachedAppName() {
-    if (appName === null) {
-      appName = getAppName();
-    }
-    return appName;
-  }
+  const templatePath = path.resolve(
+    process.cwd(),
+    "server",
+    "templates",
+    "landing-page.html"
+  );
+  const landingPageTemplate = fs.existsSync(templatePath) ? fs.readFileSync(templatePath, "utf-8") : "";
+  const appName = getAppName();
   app2.use((req, res, next) => {
     if (req.path.startsWith("/api")) {
       return next();
@@ -445,15 +433,10 @@ function configureExpoAndLanding(app2) {
     }
     if (req.path === "/") {
       const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
-      if (!acceptsHtml) {
+      if (!acceptsHtml || !landingPageTemplate) {
         return res.status(200).json({ ok: true });
       }
-      return serveLandingPage({
-        req,
-        res,
-        landingPageTemplate: getLandingTemplate(),
-        appName: getCachedAppName()
-      });
+      return serveLandingPage({ req, res, landingPageTemplate, appName });
     }
     next();
   });
