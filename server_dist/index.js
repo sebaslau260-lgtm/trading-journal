@@ -665,8 +665,8 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
     tvAlerts.splice(idx, 1);
     res.json({ ok: true });
   });
-  const httpServer2 = createServer(app2);
-  return httpServer2;
+  const httpServer = createServer(app2);
+  return httpServer;
 }
 
 // server/index.ts
@@ -674,11 +674,11 @@ import * as fs from "fs";
 import * as path from "path";
 var app = express2();
 var log = console.log;
-var landingPageTemplate = "";
-var appName = "App Landing Page";
 app.get("/health", (_req, res) => {
   res.status(200).send("OK");
 });
+var landingPageTemplate = "";
+var appName = "App Landing Page";
 app.get("/", async (req, res) => {
   const platform = req.header("expo-platform");
   if (platform === "ios" || platform === "android") {
@@ -797,23 +797,14 @@ function setupErrorHandler(app2) {
     return res.status(status).json({ message });
   });
 }
-var port = parseInt(process.env.PORT || "8081", 10);
-var httpServer = createServer2(app);
-setupCors(app);
-setupBodyParsing(app);
-setupRequestLogging(app);
-configureStaticAssets(app);
-httpServer.listen({ port, host: "0.0.0.0" }, () => {
-  log(`express server serving on port ${port}`);
-});
-(async () => {
+async function main() {
   try {
     landingPageTemplate = await fs.promises.readFile(
       path.resolve(process.cwd(), "server", "templates", "landing-page.html"),
       "utf-8"
     );
   } catch {
-    log("Landing page template not found");
+    log("Landing page template not found \u2014 landing page disabled");
   }
   try {
     const raw = await fs.promises.readFile(
@@ -823,6 +814,19 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     appName = JSON.parse(raw)?.expo?.name || "App Landing Page";
   } catch {
   }
+  setupCors(app);
+  setupBodyParsing(app);
+  setupRequestLogging(app);
+  configureStaticAssets(app);
   await registerRoutes(app);
   setupErrorHandler(app);
-})();
+  const port = parseInt(process.env.PORT || "8081", 10);
+  const httpServer = createServer2(app);
+  httpServer.listen({ port, host: "0.0.0.0" }, () => {
+    log(`express server serving on port ${port}`);
+  });
+}
+main().catch((err) => {
+  console.error("Fatal startup error:", err);
+  process.exit(1);
+});

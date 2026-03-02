@@ -14,10 +14,6 @@ declare module "http" {
   }
 }
 
-// Loaded asynchronously after listen() — never blocks startup.
-let landingPageTemplate = "";
-let appName = "App Landing Page";
-
 // ---------------------------------------------------------------------------
 // Root handlers — registered FIRST, before all middleware, zero overhead.
 // Both always return 200.
@@ -27,26 +23,27 @@ app.get("/health", (_req: Request, res: Response) => {
   res.status(200).send("OK");
 });
 
+// landingPageTemplate and appName are populated before listen() is called,
+// so by the time any request arrives they are already set.
+let landingPageTemplate = "";
+let appName = "App Landing Page";
+
 app.get("/", async (req: Request, res: Response) => {
-  // Expo client requesting a manifest.
   const platform = req.header("expo-platform");
   if (platform === "ios" || platform === "android") {
     return serveExpoManifest(platform, req, res);
   }
 
-  // Browser requesting the landing page.
   const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
   if (acceptsHtml && landingPageTemplate) {
     return serveLandingPage(req, res);
   }
 
-  // Everything else (health-checkers, curl, mobile API calls, template not
-  // yet loaded) — always 200 immediately, no file I/O.
   res.status(200).send("OK");
 });
 
 // ---------------------------------------------------------------------------
-// Manifest helper (async, no blocking I/O)
+// Manifest helper
 // ---------------------------------------------------------------------------
 
 async function serveExpoManifest(platform: string, req: Request, res: Response) {
@@ -59,14 +56,10 @@ async function serveExpoManifest(platform: string, req: Request, res: Response) 
 
   try {
     let manifest = await fs.promises.readFile(manifestPath, "utf-8");
-
-    // Rewrite build-time domain to the current request host so asset URLs
-    // work regardless of which domain was active during the build.
     const host = req.header("x-forwarded-host") || req.get("host");
     if (host) {
       manifest = manifest.replace(/https?:\/\/[^/"]+/g, `https://${host}`);
     }
-
     res.setHeader("expo-protocol-version", "1");
     res.setHeader("expo-sfv-version", "0");
     res.setHeader("content-type", "application/json");
@@ -95,7 +88,7 @@ function serveLandingPage(req: Request, res: Response) {
 }
 
 // ---------------------------------------------------------------------------
-// Standard middleware (registered after the root handlers)
+// Middleware setup functions
 // ---------------------------------------------------------------------------
 
 function setupCors(app: express.Application) {
@@ -105,7 +98,6 @@ function setupCors(app: express.Application) {
     if (process.env.REPLIT_DEV_DOMAIN) {
       origins.add(`https://${process.env.REPLIT_DEV_DOMAIN}`);
     }
-
     if (process.env.REPLIT_DOMAINS) {
       process.env.REPLIT_DOMAINS.split(",").forEach((d) => {
         origins.add(`https://${d.trim()}`);
@@ -125,7 +117,6 @@ function setupCors(app: express.Application) {
     }
 
     if (req.method === "OPTIONS") return res.sendStatus(200);
-
     next();
   });
 }
@@ -168,12 +159,7 @@ function setupRequestLogging(app: express.Application) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Expo manifest at /manifest + static file serving
-// ---------------------------------------------------------------------------
-
 function configureStaticAssets(app: express.Application) {
-  // /manifest endpoint for Expo clients that use a separate manifest URL.
   app.get("/manifest", async (req: Request, res: Response) => {
     const platform = req.header("expo-platform");
     if (platform === "ios" || platform === "android") {
@@ -200,32 +186,18 @@ function setupErrorHandler(app: express.Application) {
 }
 
 // ---------------------------------------------------------------------------
-// Start server
+// Main — everything initialised before the server starts accepting connections
 // ---------------------------------------------------------------------------
 
-const port = parseInt(process.env.PORT || "8081", 10);
-const httpServer = createServer(app);
-
-// Middleware registered after the root GET handlers above.
-setupCors(app);
-setupBodyParsing(app);
-setupRequestLogging(app);
-configureStaticAssets(app);
-
-// Bind the port — /health and / respond immediately from this point on.
-httpServer.listen({ port, host: "0.0.0.0" }, () => {
-  log(`express server serving on port ${port}`);
-});
-
-// Async init — runs after the port is open, never blocks health checks.
-(async () => {
+async function main() {
+  // 1. Load static assets that routes may depend on
   try {
     landingPageTemplate = await fs.promises.readFile(
       path.resolve(process.cwd(), "server", "templates", "landing-page.html"),
       "utf-8",
     );
   } catch {
-    log("Landing page template not found");
+    log("Landing page template not found — landing page disabled");
   }
 
   try {
@@ -238,6 +210,27 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     // keep default
   }
 
+  // 2. Register middleware (after the root GET handlers above)
+  setupCors(app);
+  setupBodyParsing(app);
+  setupRequestLogging(app);
+  configureStaticAssets(app);
+
+  // 3. Register all API routes — must complete before listen()
   await registerRoutes(app);
+
+  // 4. Error handler last (after all routes)
   setupErrorHandler(app);
-})();
+
+  // 5. Start listening — all routes are registered by this point
+  const port = parseInt(process.env.PORT || "8081", 10);
+  const httpServer = createServer(app);
+  httpServer.listen({ port, host: "0.0.0.0" }, () => {
+    log(`express server serving on port ${port}`);
+  });
+}
+
+main().catch((err) => {
+  console.error("Fatal startup error:", err);
+  process.exit(1);
+});
