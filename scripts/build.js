@@ -77,6 +77,41 @@ async function runWebBuild(domain) {
   });
 }
 
+async function runServerBuild() {
+  return new Promise((resolve, reject) => {
+    console.log("Building server bundle (esbuild CJS)...");
+
+    if (!fs.existsSync("server_dist")) {
+      fs.mkdirSync("server_dist", { recursive: true });
+    }
+
+    const build = spawn(
+      "node_modules/.bin/esbuild",
+      [
+        "server/index.ts",
+        "--bundle",
+        "--platform=node",
+        "--format=cjs",
+        "--outfile=server_dist/server.cjs",
+        "--external:fsevents",
+        "--external:*.node",
+      ],
+      { stdio: "inherit" },
+    );
+
+    build.on("close", (code) => {
+      if (code === 0) {
+        console.log("Server bundle ready: server_dist/server.cjs");
+        resolve();
+      } else {
+        reject(new Error(`esbuild server bundle exited with code ${code}`));
+      }
+    });
+
+    build.on("error", reject);
+  });
+}
+
 async function main() {
   console.log("Building Expo web app for deployment...");
 
@@ -89,13 +124,20 @@ async function main() {
       fs.rmSync("dist-backup", { recursive: true });
     }
     console.log("Web build complete! Deploying to: https://" + domain);
-    process.exit(0);
   } catch (error) {
     console.error("Web build failed:", error.message);
     restoreDist();
     console.log("Using committed dist/ as fallback.");
-    process.exit(0);
   }
+
+  try {
+    await runServerBuild();
+  } catch (error) {
+    console.error("Server bundle failed:", error.message);
+    console.log("Deployment will use npm run server:build fallback.");
+  }
+
+  process.exit(0);
 }
 
 main();

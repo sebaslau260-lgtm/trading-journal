@@ -2,19 +2,26 @@ import { fetch } from "expo/fetch";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 /**
- * Gets the base URL for the Express API server (e.g., "http://localhost:3000")
- * @returns {string} The API base URL
+ * Gets the base URL for the Express API server.
+ * In production (served over port 80/443), uses window.location.origin
+ * since the API and frontend share the same host.
+ * In dev (Expo dev server on port 8081), falls back to EXPO_PUBLIC_DOMAIN
+ * which points to the separate Express server on port 5000.
  */
 export function getApiUrl(): string {
-  let host = process.env.EXPO_PUBLIC_DOMAIN;
+  if (typeof window !== "undefined" && window.location) {
+    const port = window.location.port;
+    if (!port || port === "80" || port === "443") {
+      return window.location.origin;
+    }
+  }
 
+  const host = process.env.EXPO_PUBLIC_DOMAIN;
   if (!host) {
     throw new Error("EXPO_PUBLIC_DOMAIN is not set");
   }
 
-  let url = new URL(`https://${host}`);
-
-  return url.href;
+  return new URL(`https://${host}`).href;
 }
 
 async function throwIfResNotOk(res: Response) {
