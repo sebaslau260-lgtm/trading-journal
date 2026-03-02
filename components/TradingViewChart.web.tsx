@@ -9,6 +9,7 @@ export interface CompareSymbol {
 export interface TradingViewChartProps {
   symbol: string;
   interval?: string;
+  range?: string;
   compareSymbols?: CompareSymbol[];
   percentChange?: boolean;
   style?: object;
@@ -17,6 +18,7 @@ export interface TradingViewChartProps {
 export function TradingViewChart({
   symbol,
   interval = "D",
+  range,
   compareSymbols = [],
   percentChange = false,
   style,
@@ -38,6 +40,7 @@ export function TradingViewChart({
       autosize: true,
       symbol,
       interval,
+      ...(range ? { range } : {}),
       timezone: "Etc/UTC",
       theme: "dark",
       style: percentChange ? "3" : "1", // 3 = area chart (better for % comparison)
@@ -75,7 +78,7 @@ export function TradingViewChart({
     script.innerHTML = JSON.stringify(config);
 
     container.appendChild(script);
-  }, [symbol, interval, compareSymbols, percentChange]);
+  }, [symbol, interval, range, compareSymbols, percentChange]);
 
   useEffect(() => {
     injectWidget();

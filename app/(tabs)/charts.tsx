@@ -85,6 +85,15 @@ const INTERVALS = [
 
 const COMPARE_COLORS = ["#00D4FF", "#FF6B35", "#00C896", "#A78BFA"];
 
+const TIME_RANGES = [
+  { label: "1D", value: "1D" },
+  { label: "5D", value: "5D" },
+  { label: "1M", value: "1M" },
+  { label: "3M", value: "3M" },
+  { label: "6M", value: "6M" },
+  { label: "1Y", value: "12M" },
+];
+
 const QUICK_QUESTIONS = [
   "What is the R:R ratio?",
   "How do I size a position?",
@@ -212,11 +221,18 @@ export default function ChartsScreen() {
   const [selectedInterval, setSelectedInterval] = useState("D");
   const [activeCategory, setActiveCategory] = useState<MarketSymbol["category"] | "all">("all");
 
-  // Compare mode
+  // Compare mode (different markets)
   const [compareMode, setCompareMode] = useState(false);
   const [compareSymbols, setCompareSymbols] = useState<MarketSymbol[]>([]);
   const [percentChange, setPercentChange] = useState(false);
   const [compareLayout, setCompareLayout] = useState<"overlay" | "sidebyside">("overlay");
+
+  // Time compare mode (same market, different timeframes)
+  const [timeCompareMode, setTimeCompareMode] = useState(false);
+  const [leftInterval, setLeftInterval] = useState("60");
+  const [leftRange, setLeftRange] = useState("5D");
+  const [rightInterval, setRightInterval] = useState("D");
+  const [rightRange, setRightRange] = useState("6M");
 
   // Fullscreen
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -372,6 +388,30 @@ export default function ChartsScreen() {
             </Pressable>
           )}
           <Pressable
+            style={[styles.compareBtn, timeCompareMode && styles.compareBtnActive]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              setTimeCompareMode((v) => {
+                if (!v) {
+                  setCompareMode(false);
+                  setCompareSymbols([]);
+                  setPercentChange(false);
+                  setCompareLayout("overlay");
+                }
+                return !v;
+              });
+            }}
+          >
+            <Ionicons
+              name="time-outline"
+              size={14}
+              color={timeCompareMode ? "#0A0E1A" : Colors.accent}
+            />
+            <Text style={[styles.compareBtnText, timeCompareMode && styles.compareBtnTextActive]}>
+              Time
+            </Text>
+          </Pressable>
+          <Pressable
             style={[styles.compareBtn, compareMode && styles.compareBtnActive]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -381,6 +421,7 @@ export default function ChartsScreen() {
                   setPercentChange(false);
                   setCompareLayout("overlay");
                 }
+                if (!v) setTimeCompareMode(false);
                 return !v;
               });
             }}
@@ -397,7 +438,7 @@ export default function ChartsScreen() {
         </View>
       </View>
 
-      {/* ── Compare hint ── */}
+      {/* ── Hints ── */}
       {compareMode && (
         <View style={styles.compareHint}>
           <Ionicons name="information-circle-outline" size={13} color={Colors.textMuted} />
@@ -405,6 +446,14 @@ export default function ChartsScreen() {
             {compareSymbols.length === 0
               ? "Tap symbols below to overlay them on the chart (max 3)"
               : `Comparing ${compareSymbols.length + 1} markets — tap a chip to remove`}
+          </Text>
+        </View>
+      )}
+      {timeCompareMode && (
+        <View style={styles.compareHint}>
+          <Ionicons name="information-circle-outline" size={13} color={Colors.textMuted} />
+          <Text style={styles.compareHintText}>
+            Same market, two timeframes — set interval and range per panel
           </Text>
         </View>
       )}
@@ -486,64 +535,164 @@ export default function ChartsScreen() {
       </ScrollView>
 
       {/* ── Interval picker ── */}
-      <View style={styles.intervalRow}>
-        {INTERVALS.map((iv) => (
-          <Pressable
-            key={iv.value}
-            style={[styles.ivChip, selectedInterval === iv.value && styles.ivChipActive]}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setSelectedInterval(iv.value);
-            }}
-          >
-            <Text style={[styles.ivChipText, selectedInterval === iv.value && styles.ivChipTextActive]}>
-              {iv.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      {/* Main interval row — hidden in time compare (each panel has its own) */}
+      {!timeCompareMode && (
+        <View style={styles.intervalRow}>
+          {INTERVALS.map((iv) => (
+            <Pressable
+              key={iv.value}
+              style={[styles.ivChip, selectedInterval === iv.value && styles.ivChipActive]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setSelectedInterval(iv.value);
+              }}
+            >
+              <Text style={[styles.ivChipText, selectedInterval === iv.value && styles.ivChipTextActive]}>
+                {iv.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
-      {/* ── Chart (normal) ── */}
-      <View style={[styles.chartWrap, { paddingBottom: bottomPad }]}>
-        {compareLayout === "sidebyside" && compareSymbols.length > 0 ? (
-          /* Side-by-side: one panel per symbol */
+      {/* ── Time Compare panels ── */}
+      {timeCompareMode && (
+        <View style={[styles.chartWrap, { paddingBottom: bottomPad }]}>
           <View style={styles.sideBySideRow}>
-            {[baseSymbol, ...compareSymbols].map((sym, idx) => (
-              <View key={sym.tv} style={styles.sideBySideItem}>
-                <View style={[styles.sbsLabel, { borderColor: COMPARE_COLORS[idx] }]}>
-                  <View style={[styles.sbsDot, { backgroundColor: COMPARE_COLORS[idx] }]} />
-                  <Text style={[styles.sbsLabelText, { color: COMPARE_COLORS[idx] }]} numberOfLines={1}>
-                    {sym.label}
-                  </Text>
+            {/* Left panel */}
+            {[
+              { label: "Short-term", interval: leftInterval, setInterval: setLeftInterval, range: leftRange, setRange: setLeftRange, color: "#00D4FF" },
+              { label: "Long-term",  interval: rightInterval, setInterval: setRightInterval, range: rightRange, setRange: setRightRange, color: "#FF6B35" },
+            ].map((panel, idx) => (
+              <View key={idx} style={styles.sideBySideItem}>
+                {/* Panel header */}
+                <View style={[styles.sbsLabel, { borderColor: panel.color, paddingVertical: 6, flexDirection: "column", alignItems: "flex-start", gap: 6 }]}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                    <View style={[styles.sbsDot, { backgroundColor: panel.color }]} />
+                    <Text style={[styles.sbsLabelText, { color: panel.color }]}>{panel.label}</Text>
+                    <Text style={[styles.sbsLabelText, { color: Colors.textMuted, fontFamily: "DMSans_400Regular" }]}>
+                      {" · "}{baseSymbol.label}
+                    </Text>
+                  </View>
+                  {/* Interval row */}
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ width: "100%" }}>
+                    <View style={styles.tcIntervalRow}>
+                      {INTERVALS.map((iv) => (
+                        <Pressable
+                          key={iv.value}
+                          style={[styles.tcChip, panel.interval === iv.value && styles.tcChipActive]}
+                          onPress={() => {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                            panel.setInterval(iv.value);
+                          }}
+                        >
+                          <Text style={[styles.tcChipText, panel.interval === iv.value && { color: "#0A0E1A" }]}>
+                            {iv.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </ScrollView>
+                  {/* Range row */}
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ width: "100%" }}>
+                    <View style={styles.tcIntervalRow}>
+                      {TIME_RANGES.map((r) => (
+                        <Pressable
+                          key={r.value}
+                          style={[styles.tcChip, panel.range === r.value && [styles.tcChipActive, { backgroundColor: panel.color + "33", borderColor: panel.color }]]}
+                          onPress={() => {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                            panel.setRange(r.value);
+                          }}
+                        >
+                          <Text style={[styles.tcChipText, panel.range === r.value && { color: panel.color }]}>
+                            {r.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </ScrollView>
                 </View>
                 <TradingViewChart
-                  symbol={sym.tv}
-                  interval={selectedInterval}
+                  symbol={baseSymbol.tv}
+                  interval={panel.interval}
+                  range={panel.range}
                   style={styles.chart}
                 />
               </View>
             ))}
           </View>
-        ) : (
-          /* Overlay: single chart with compare symbols overlaid */
-          <TradingViewChart
-            symbol={baseSymbol.tv}
-            interval={selectedInterval}
-            compareSymbols={compareProps}
-            percentChange={percentChange}
-            style={styles.chart}
-          />
-        )}
-        {/* Fullscreen button — top-right corner of chart */}
-        <Pressable style={styles.expandBtn} onPress={enterFullscreen} testID="fullscreen-btn">
-          <Ionicons name="expand" size={16} color={Colors.text} />
-        </Pressable>
-      </View>
+          {/* Fullscreen button */}
+          <Pressable style={styles.expandBtn} onPress={enterFullscreen} testID="fullscreen-btn">
+            <Ionicons name="expand" size={16} color={Colors.text} />
+          </Pressable>
+        </View>
+      )}
 
-      {/* ── Fullscreen overlay ── */}
+      {/* ── Chart (normal / market compare) — hidden in time compare mode ── */}
+      {!timeCompareMode && (
+        <View style={[styles.chartWrap, { paddingBottom: bottomPad }]}>
+          {compareLayout === "sidebyside" && compareSymbols.length > 0 ? (
+            <View style={styles.sideBySideRow}>
+              {[baseSymbol, ...compareSymbols].map((sym, idx) => (
+                <View key={sym.tv} style={styles.sideBySideItem}>
+                  <View style={[styles.sbsLabel, { borderColor: COMPARE_COLORS[idx] }]}>
+                    <View style={[styles.sbsDot, { backgroundColor: COMPARE_COLORS[idx] }]} />
+                    <Text style={[styles.sbsLabelText, { color: COMPARE_COLORS[idx] }]} numberOfLines={1}>
+                      {sym.label}
+                    </Text>
+                  </View>
+                  <TradingViewChart
+                    symbol={sym.tv}
+                    interval={selectedInterval}
+                    style={styles.chart}
+                  />
+                </View>
+              ))}
+            </View>
+          ) : (
+            <TradingViewChart
+              symbol={baseSymbol.tv}
+              interval={selectedInterval}
+              compareSymbols={compareProps}
+              percentChange={percentChange}
+              style={styles.chart}
+            />
+          )}
+          <Pressable style={styles.expandBtn} onPress={enterFullscreen} testID="fullscreen-btn">
+            <Ionicons name="expand" size={16} color={Colors.text} />
+          </Pressable>
+        </View>
+      )}
+
+      {/* ── Fullscreen overlay — handles all three modes ── */}
       {isFullscreen && (
         <View style={styles.fullscreenOverlay}>
-          {compareLayout === "sidebyside" && compareSymbols.length > 0 ? (
+          {timeCompareMode ? (
+            /* Time compare fullscreen */
+            <View style={styles.sideBySideRow}>
+              {[
+                { label: "Short-term", interval: leftInterval, range: leftRange, color: "#00D4FF" },
+                { label: "Long-term",  interval: rightInterval, range: rightRange, color: "#FF6B35" },
+              ].map((panel, idx) => (
+                <View key={idx} style={styles.sideBySideItem}>
+                  <View style={[styles.sbsLabel, { borderColor: panel.color }]}>
+                    <View style={[styles.sbsDot, { backgroundColor: panel.color }]} />
+                    <Text style={[styles.sbsLabelText, { color: panel.color }]}>
+                      {panel.label} · {baseSymbol.label}
+                    </Text>
+                  </View>
+                  <TradingViewChart
+                    symbol={baseSymbol.tv}
+                    interval={panel.interval}
+                    range={panel.range}
+                    style={styles.fullscreenChart}
+                  />
+                </View>
+              ))}
+            </View>
+          ) : compareLayout === "sidebyside" && compareSymbols.length > 0 ? (
+            /* Market sidebyside fullscreen */
             <View style={styles.sideBySideRow}>
               {[baseSymbol, ...compareSymbols].map((sym, idx) => (
                 <View key={sym.tv} style={styles.sideBySideItem}>
@@ -562,6 +711,7 @@ export default function ChartsScreen() {
               ))}
             </View>
           ) : (
+            /* Single / overlay fullscreen */
             <TradingViewChart
               symbol={baseSymbol.tv}
               interval={selectedInterval}
@@ -570,16 +720,16 @@ export default function ChartsScreen() {
               style={styles.fullscreenChart}
             />
           )}
-          {/* Exit fullscreen button */}
           <Pressable style={styles.exitFullscreenBtn} onPress={exitFullscreen}>
             <Ionicons name="contract" size={18} color={Colors.text} />
           </Pressable>
-          {/* Symbol label */}
           <View style={styles.fullscreenLabel}>
             <Text style={styles.fullscreenLabelText} numberOfLines={1}>
-              {compareSymbols.length > 0
-                ? `${baseSymbol.label} vs ${compareSymbols.map((s) => s.label).join(" vs ")}`
-                : baseSymbol.label}
+              {timeCompareMode
+                ? `${baseSymbol.label} — Short-term vs Long-term`
+                : compareSymbols.length > 0
+                  ? `${baseSymbol.label} vs ${compareSymbols.map((s) => s.label).join(" vs ")}`
+                  : baseSymbol.label}
             </Text>
             <Text style={styles.fullscreenLabelHint}>ESC to exit • scroll to zoom</Text>
           </View>
@@ -885,6 +1035,30 @@ const styles = StyleSheet.create({
   },
   ivChipText: { fontSize: 11, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
   ivChipTextActive: { color: Colors.accent },
+
+  // Time compare panel controls (per-panel interval/range)
+  tcIntervalRow: {
+    flexDirection: "row",
+    gap: 4,
+    paddingBottom: 2,
+  },
+  tcChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 5,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  tcChipActive: {
+    borderColor: Colors.accent,
+    backgroundColor: Colors.accent + "22",
+  },
+  tcChipText: {
+    fontSize: 10,
+    fontFamily: "DMSans_500Medium",
+    color: Colors.textMuted,
+  },
 
   // Layout toggle (overlay vs side-by-side)
   layoutToggle: {
