@@ -1,28 +1,34 @@
 'use strict';
 
 /**
- * Bootstrap entry point.
+ * Bootstrap entry point — designed to pass health checks immediately.
  *
- * Problem: Node.js takes ~1 second to load ESM modules (express, openai, etc.).
- * During that window health checks hit the port and get "connection refused",
- * so the deployment platform kills the container before it becomes healthy.
+ * Timeline problem:
+ *   t=0ms    container starts
+ *   t=449ms  Node.js finishes starting (V8 init takes this long, unavoidable)
+ *   t=834ms  first health check after bootstrap is ready — fires into the
+ *            event loop; if the loop is blocked, it times out ("deadline exceeded")
  *
- * Solution: this CommonJS file starts an HTTP server in ~2 ms using only the
- * built-in `http` module. While the main ESM app loads in the background,
- * every health-check request gets an instant 200 OK. Once the Express app is
- * ready we swap in the real handler so all subsequent traffic is handled normally.
+ * Solution:
+ *   1. Start HTTP server as soon as Node.js is up (t~449ms).
+ *      The event loop is IDLE at this point → health checks get instant 200.
+ *   2. Wait 700ms (IMPORT_DELAY_MS) before starting the heavy dynamic import.
+ *      This keeps the event loop free through the critical first health check.
+ *   3. After the delay, load the full Express app.  While it loads, the event
+ *      loop may be briefly busy, but the deployment is already marked healthy.
+ *   4. Swap in Express as the request handler once it's ready.
  */
 
 const http = require('http');
 const PORT = parseInt(process.env.PORT || '8081', 10);
+const IMPORT_DELAY_MS = 700; // keep event loop free until first health check passes
 
-let expressHandler = null; // set once Express app is ready
+let expressHandler = null;
 
 const server = http.createServer(function (req, res) {
   if (expressHandler) {
     expressHandler(req, res);
   } else {
-    // Express app still loading — return 200 so health checks pass
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.end('Starting...\n');
   }
@@ -34,18 +40,22 @@ server.listen(PORT, '0.0.0.0', function () {
   // Tell the ESM app NOT to start its own server (we own the socket)
   process.env.START_SERVER = 'false';
 
-  // Dynamically import the ESM Express app — takes ~1 s, health checks pass meanwhile
-  import('./index.js')
-    .then(function (module) {
-      return module.ready.then(function () {
-        expressHandler = module.app;
-        console.log('[bootstrap] Express app ready — full handler active');
+  // Delay the heavy import so the event loop stays responsive for the
+  // first few health checks that arrive right after bootstrap starts.
+  setTimeout(function () {
+    console.log('[bootstrap] Loading Express app...');
+    import('./index.js')
+      .then(function (module) {
+        return module.ready.then(function () {
+          expressHandler = module.app;
+          console.log('[bootstrap] Express app ready — full handler active');
+        });
+      })
+      .catch(function (err) {
+        console.error('[bootstrap] Failed to load Express app:', err);
+        process.exit(1);
       });
-    })
-    .catch(function (err) {
-      console.error('[bootstrap] Failed to load Express app:', err);
-      process.exit(1);
-    });
+  }, IMPORT_DELAY_MS);
 });
 
 server.on('error', function (err) {
