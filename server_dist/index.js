@@ -1,24 +1,369 @@
 // server/index.ts
-import express from "express";
+import express2 from "express";
 import { createServer as createServer2 } from "http";
 
 // server/routes.ts
 import { createServer } from "node:http";
+
+// server/replit_integrations/openai.ts
 import OpenAI from "openai";
-var _openai = null;
+var _client = null;
 function getOpenAIClient() {
-  if (!_openai) {
+  if (!_client) {
     const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
     if (!apiKey) {
-      throw new Error("OpenAI API credentials missing: set AI_INTEGRATIONS_OPENAI_API_KEY or OPENAI_API_KEY");
+      throw new Error(
+        "OpenAI API key not found. Set AI_INTEGRATIONS_OPENAI_API_KEY (Replit integration) or OPENAI_API_KEY."
+      );
     }
-    _openai = new OpenAI({
+    _client = new OpenAI({
       apiKey,
       baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL
     });
   }
-  return _openai;
+  return _client;
 }
+
+// server/replit_integrations/chat/storage.ts
+var MemChatStorage = class {
+  conversations = /* @__PURE__ */ new Map();
+  messages = /* @__PURE__ */ new Map();
+  nextConvId = 1;
+  nextMsgId = 1;
+  async getConversation(id) {
+    return this.conversations.get(id);
+  }
+  async getAllConversations() {
+    return Array.from(this.conversations.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }
+  async createConversation(title) {
+    const conversation = {
+      id: this.nextConvId++,
+      title,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    this.conversations.set(conversation.id, conversation);
+    return conversation;
+  }
+  async deleteConversation(id) {
+    this.conversations.delete(id);
+    for (const [msgId, msg] of this.messages) {
+      if (msg.conversationId === id) this.messages.delete(msgId);
+    }
+  }
+  async getMessagesByConversation(conversationId) {
+    return Array.from(this.messages.values()).filter((m) => m.conversationId === conversationId).sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
+  async createMessage(conversationId, role, content) {
+    const message = {
+      id: this.nextMsgId++,
+      conversationId,
+      role,
+      content,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    this.messages.set(message.id, message);
+    return message;
+  }
+};
+var chatStorage = new MemChatStorage();
+
+// server/replit_integrations/chat/routes.ts
+function registerChatRoutes(app2) {
+  app2.get("/api/conversations", async (req, res) => {
+    try {
+      const conversations = await chatStorage.getAllConversations();
+      res.json(conversations);
+    } catch (error) {
+      console.error("Error fetching conversations:", error);
+      res.status(500).json({ error: "Failed to fetch conversations" });
+    }
+  });
+  app2.get("/api/conversations/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      const conversation = await chatStorage.getConversation(id);
+      if (!conversation) {
+        return res.status(404).json({ error: "Conversation not found" });
+      }
+      const messages = await chatStorage.getMessagesByConversation(id);
+      res.json({ ...conversation, messages });
+    } catch (error) {
+      console.error("Error fetching conversation:", error);
+      res.status(500).json({ error: "Failed to fetch conversation" });
+    }
+  });
+  app2.post("/api/conversations", async (req, res) => {
+    try {
+      const { title } = req.body;
+      const conversation = await chatStorage.createConversation(title || "New Chat");
+      res.status(201).json(conversation);
+    } catch (error) {
+      console.error("Error creating conversation:", error);
+      res.status(500).json({ error: "Failed to create conversation" });
+    }
+  });
+  app2.delete("/api/conversations/:id", async (req, res) => {
+    try {
+      const id = parseInt(req.params.id);
+      await chatStorage.deleteConversation(id);
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting conversation:", error);
+      res.status(500).json({ error: "Failed to delete conversation" });
+    }
+  });
+  app2.post("/api/conversations/:id/messages", async (req, res) => {
+    try {
+      const conversationId = parseInt(req.params.id);
+      const { content } = req.body;
+      if (!content) {
+        return res.status(400).json({ error: "content is required" });
+      }
+      await chatStorage.createMessage(conversationId, "user", content);
+      const messages = await chatStorage.getMessagesByConversation(conversationId);
+      const chatMessages = messages.map((m) => ({
+        role: m.role,
+        content: m.content
+      }));
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      const stream = await getOpenAIClient().chat.completions.create({
+        model: "gpt-4o",
+        messages: chatMessages,
+        stream: true,
+        max_completion_tokens: 8192
+      });
+      let fullResponse = "";
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta?.content || "";
+        if (delta) {
+          fullResponse += delta;
+          res.write(`data: ${JSON.stringify({ content: delta })}
+
+`);
+        }
+      }
+      await chatStorage.createMessage(conversationId, "assistant", fullResponse);
+      res.write(`data: ${JSON.stringify({ done: true })}
+
+`);
+      res.end();
+    } catch (error) {
+      console.error("Error in chat message:", error);
+      if (res.headersSent) {
+        res.write(`data: ${JSON.stringify({ error: "Stream error" })}
+
+`);
+        res.end();
+      } else {
+        res.status(500).json({ error: "Failed to send message" });
+      }
+    }
+  });
+}
+
+// server/replit_integrations/audio/routes.ts
+import express from "express";
+
+// server/replit_integrations/audio/client.ts
+import { toFile } from "openai";
+import { spawn } from "child_process";
+import { writeFile, unlink, readFile } from "fs/promises";
+import { randomUUID } from "crypto";
+import { tmpdir } from "os";
+import { join } from "path";
+function detectAudioFormat(buffer) {
+  if (buffer.length < 12) return "unknown";
+  if (buffer[0] === 82 && buffer[1] === 73 && buffer[2] === 70 && buffer[3] === 70) {
+    return "wav";
+  }
+  if (buffer[0] === 26 && buffer[1] === 69 && buffer[2] === 223 && buffer[3] === 163) {
+    return "webm";
+  }
+  if (buffer[0] === 255 && (buffer[1] === 251 || buffer[1] === 250 || buffer[1] === 243) || buffer[0] === 73 && buffer[1] === 68 && buffer[2] === 51) {
+    return "mp3";
+  }
+  if (buffer[4] === 102 && buffer[5] === 116 && buffer[6] === 121 && buffer[7] === 112) {
+    return "mp4";
+  }
+  if (buffer[0] === 79 && buffer[1] === 103 && buffer[2] === 103 && buffer[3] === 83) {
+    return "ogg";
+  }
+  return "unknown";
+}
+async function convertToWav(audioBuffer) {
+  const inputPath = join(tmpdir(), `input-${randomUUID()}`);
+  const outputPath = join(tmpdir(), `output-${randomUUID()}.wav`);
+  try {
+    await writeFile(inputPath, audioBuffer);
+    await new Promise((resolve2, reject) => {
+      const ffmpeg = spawn("ffmpeg", [
+        "-i",
+        inputPath,
+        "-vn",
+        "-f",
+        "wav",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-acodec",
+        "pcm_s16le",
+        "-y",
+        outputPath
+      ]);
+      ffmpeg.stderr.on("data", () => {
+      });
+      ffmpeg.on("close", (code) => {
+        if (code === 0) resolve2();
+        else reject(new Error(`ffmpeg exited with code ${code}`));
+      });
+      ffmpeg.on("error", reject);
+    });
+    return await readFile(outputPath);
+  } finally {
+    await unlink(inputPath).catch(() => {
+    });
+    await unlink(outputPath).catch(() => {
+    });
+  }
+}
+async function ensureCompatibleFormat(audioBuffer) {
+  const detected = detectAudioFormat(audioBuffer);
+  if (detected === "wav") return { buffer: audioBuffer, format: "wav" };
+  if (detected === "mp3") return { buffer: audioBuffer, format: "mp3" };
+  const wavBuffer = await convertToWav(audioBuffer);
+  return { buffer: wavBuffer, format: "wav" };
+}
+async function speechToText(audioBuffer, format = "wav") {
+  const file = await toFile(audioBuffer, `audio.${format}`);
+  const response = await getOpenAIClient().audio.transcriptions.create({
+    file,
+    model: "whisper-1"
+  });
+  return response.text;
+}
+
+// server/replit_integrations/audio/routes.ts
+var audioBodyParser = express.json({ limit: "50mb" });
+function registerAudioRoutes(app2) {
+  app2.post(
+    "/api/conversations/:id/voice",
+    audioBodyParser,
+    async (req, res) => {
+      try {
+        const conversationId = parseInt(req.params.id);
+        const { audio, voice = "alloy" } = req.body;
+        if (!audio) {
+          return res.status(400).json({ error: "audio (base64) is required" });
+        }
+        const rawBuffer = Buffer.from(audio, "base64");
+        const { buffer: audioBuffer, format: inputFormat } = await ensureCompatibleFormat(rawBuffer);
+        const userTranscript = await speechToText(audioBuffer, inputFormat);
+        await chatStorage.createMessage(conversationId, "user", userTranscript);
+        const history = await chatStorage.getMessagesByConversation(conversationId);
+        const chatHistory = history.map((m) => ({
+          role: m.role,
+          content: m.content
+        }));
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Connection", "keep-alive");
+        res.write(
+          `data: ${JSON.stringify({ type: "user_transcript", data: userTranscript })}
+
+`
+        );
+        const stream = await getOpenAIClient().chat.completions.create({
+          model: "gpt-4o-audio-preview",
+          modalities: ["text", "audio"],
+          audio: { voice, format: "pcm16" },
+          messages: chatHistory,
+          stream: true
+        });
+        let assistantTranscript = "";
+        for await (const chunk of stream) {
+          const delta = chunk.choices?.[0]?.delta;
+          if (!delta) continue;
+          if (delta?.audio?.transcript) {
+            assistantTranscript += delta.audio.transcript;
+            res.write(
+              `data: ${JSON.stringify({ type: "transcript", data: delta.audio.transcript })}
+
+`
+            );
+          }
+          if (delta?.audio?.data) {
+            res.write(
+              `data: ${JSON.stringify({ type: "audio", data: delta.audio.data })}
+
+`
+            );
+          }
+        }
+        await chatStorage.createMessage(
+          conversationId,
+          "assistant",
+          assistantTranscript
+        );
+        res.write(
+          `data: ${JSON.stringify({ type: "done", transcript: assistantTranscript })}
+
+`
+        );
+        res.end();
+      } catch (error) {
+        console.error("Error in voice message:", error);
+        if (res.headersSent) {
+          res.write(
+            `data: ${JSON.stringify({ type: "error", error: "Voice processing failed" })}
+
+`
+          );
+          res.end();
+        } else {
+          res.status(500).json({ error: "Failed to process voice message" });
+        }
+      }
+    }
+  );
+}
+
+// server/replit_integrations/image/routes.ts
+function registerImageRoutes(app2) {
+  app2.post("/api/generate-image", async (req, res) => {
+    try {
+      const { prompt, size = "1024x1024" } = req.body;
+      if (!prompt) {
+        return res.status(400).json({ error: "prompt is required" });
+      }
+      const response = await getOpenAIClient().images.generate({
+        model: "dall-e-3",
+        prompt,
+        n: 1,
+        size,
+        response_format: "b64_json"
+      });
+      const imageData = response.data[0];
+      res.json({
+        b64_json: imageData.b64_json,
+        revised_prompt: imageData.revised_prompt
+      });
+    } catch (error) {
+      console.error("Error generating image:", error);
+      res.status(500).json({ error: "Failed to generate image" });
+    }
+  });
+}
+
+// server/replit_integrations/image/client.ts
+import { toFile as toFile2 } from "openai";
+
+// server/routes.ts
 var MARKET_SYMBOLS = [
   { symbol: "^GSPC", label: "S&P 500", short: "SPX" },
   { symbol: "^NDX", label: "Nasdaq 100", short: "NDX" },
@@ -34,10 +379,7 @@ async function fetchYahooQuote(symbol) {
     const encoded = encodeURIComponent(symbol);
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?interval=1d&range=1d`;
     const res = await fetch(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/json"
-      }
+      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" }
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -60,6 +402,9 @@ async function fetchYahooQuote(symbol) {
   }
 }
 async function registerRoutes(app2) {
+  registerChatRoutes(app2);
+  registerAudioRoutes(app2);
+  registerImageRoutes(app2);
   app2.get("/api/market-summary", async (req, res) => {
     try {
       const quotes = await Promise.all(
@@ -128,19 +473,28 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
       const now = /* @__PURE__ */ new Date();
       const startDate = from ? new Date(from) : new Date(now.getFullYear(), now.getMonth(), 1);
       const endDate = to ? new Date(to) : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-      const fromISO = startDate.toISOString();
-      const toISO = endDate.toISOString();
-      const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromISO)}&to=${encodeURIComponent(toISO)}`;
+      const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(startDate.toISOString())}&to=${encodeURIComponent(endDate.toISOString())}`;
       const response = await fetch(url, {
         headers: {
-          "Origin": "https://www.tradingview.com",
-          "Referer": "https://www.tradingview.com/",
+          Origin: "https://www.tradingview.com",
+          Referer: "https://www.tradingview.com/",
           "User-Agent": "Mozilla/5.0"
         }
       });
       if (!response.ok) throw new Error(`TradingView responded ${response.status}`);
       const data = await response.json();
-      const TRACKED_COUNTRIES = /* @__PURE__ */ new Set(["US", "EU", "GB", "CN", "JP", "CA", "AU", "CH", "DE", "FR"]);
+      const TRACKED_COUNTRIES = /* @__PURE__ */ new Set([
+        "US",
+        "EU",
+        "GB",
+        "CN",
+        "JP",
+        "CA",
+        "AU",
+        "CH",
+        "DE",
+        "FR"
+      ]);
       const events = (data.result ?? []).filter((e) => TRACKED_COUNTRIES.has(e.country) && e.importance >= 0).map((e) => ({
         id: e.id,
         title: e.title,
@@ -154,7 +508,9 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
         unit: e.unit ?? null,
         scale: e.scale ?? null,
         comment: e.comment ? e.comment.slice(0, 200) : null
-      })).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      })).sort(
+        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+      );
       res.json({ success: true, events, count: events.length });
     } catch (error) {
       console.error("Economic calendar error:", error);
@@ -172,7 +528,10 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
         return res.status(400).json({ success: false, error: "No closed trades to analyse" });
       }
       const tradeLines = closed.map((t, i) => {
-        const date = new Date(t.timestampOpen).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        const date = new Date(t.timestampOpen).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric"
+        });
         const rStr = t.rMultiple !== void 0 ? `${t.rMultiple > 0 ? "+" : ""}${t.rMultiple}R` : "N/A";
         return `${i + 1}. ${date} | ${t.direction} ${t.assetSymbol} (${t.assetClass}) | Entry: ${t.entryPrice} \u2192 Exit: ${t.exitPrice ?? "open"} | Stop: ${t.stopLoss} | Size: ${t.positionSize} | Risk: ${t.riskPercent}% | Result: ${rStr} | Strategy: ${t.strategyTag || "untagged"} | TF: ${t.timeframe || "\u2014"} | Emotion: ${t.emotionTag} | Notes: "${t.notes || "none"}"`;
       }).join("\n");
@@ -222,17 +581,22 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
       });
       const reviewText = completion.choices[0]?.message?.content ?? "{}";
       const review = JSON.parse(reviewText);
-      const periodLabel = period === "week" ? "Weekly" : "Monthly";
       const now = /* @__PURE__ */ new Date();
       const weekStart = new Date(now);
       weekStart.setDate(now.getDate() - 7);
       const dateRange = `${weekStart.toLocaleDateString("en-US", { month: "short", day: "numeric" })} \u2013 ${now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
       res.json({
         success: true,
-        period: periodLabel,
+        period: period === "week" ? "Weekly" : "Monthly",
         dateRange,
         tradesAnalysed: closed.length,
-        stats: { wins, losses, winRate: Math.round(winRate * 10) / 10, totalR: Math.round(totalR * 100) / 100, avgR: Math.round(avgR * 100) / 100 },
+        stats: {
+          wins,
+          losses,
+          winRate: Math.round(winRate * 10) / 10,
+          totalR: Math.round(totalR * 100) / 100,
+          avgR: Math.round(avgR * 100) / 100
+        },
         review,
         generatedAt: (/* @__PURE__ */ new Date()).toISOString()
       });
@@ -258,7 +622,8 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
     try {
       const body = req.body ?? {};
       const symbol = String(body.symbol ?? body.ticker ?? "").toUpperCase() || null;
-      if (!symbol) return res.status(400).json({ ok: false, error: "symbol/ticker required" });
+      if (!symbol)
+        return res.status(400).json({ ok: false, error: "symbol/ticker required" });
       const action = normalizeTVAction(body.action ?? body.side ?? body.signal);
       const price = parseNum(body.price ?? body.close ?? body.entry);
       const stopLoss = parseNum(body.stop_loss ?? body.sl ?? body.stop);
@@ -281,7 +646,9 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
       };
       tvAlerts.unshift(alert);
       if (tvAlerts.length > 100) tvAlerts.pop();
-      console.log(`[TV Webhook] ${type} alert received: ${action ?? "ALERT"} ${symbol} @ ${price}`);
+      console.log(
+        `[TV Webhook] ${type} alert received: ${action ?? "ALERT"} ${symbol} @ ${price}`
+      );
       res.json({ ok: true, id: alert.id });
     } catch (err) {
       console.error("[TV Webhook] Error:", err);
@@ -293,7 +660,8 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
   });
   app2.delete("/api/tradingview/pending/:id", (req, res) => {
     const idx = tvAlerts.findIndex((a) => a.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ ok: false, error: "Not found" });
+    if (idx === -1)
+      return res.status(404).json({ ok: false, error: "Not found" });
     tvAlerts.splice(idx, 1);
     res.json({ ok: true });
   });
@@ -304,7 +672,7 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
 // server/index.ts
 import * as fs from "fs";
 import * as path from "path";
-var app = express();
+var app = express2();
 var log = console.log;
 var landingPageTemplate = "";
 var appName = "App Landing Page";
@@ -376,13 +744,13 @@ function setupCors(app2) {
 }
 function setupBodyParsing(app2) {
   app2.use(
-    express.json({
+    express2.json({
       verify: (req, _res, buf) => {
         req.rawBody = buf;
       }
     })
   );
-  app2.use(express.urlencoded({ extended: false }));
+  app2.use(express2.urlencoded({ extended: false }));
 }
 function setupRequestLogging(app2) {
   app2.use((req, res, next) => {
@@ -415,8 +783,8 @@ function configureStaticAssets(app2) {
     }
     res.status(400).json({ error: "Missing expo-platform header" });
   });
-  app2.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
-  app2.use(express.static(path.resolve(process.cwd(), "static-build")));
+  app2.use("/assets", express2.static(path.resolve(process.cwd(), "assets")));
+  app2.use(express2.static(path.resolve(process.cwd(), "static-build")));
   log("Expo routing: Checking expo-platform header on / and /manifest");
 }
 function setupErrorHandler(app2) {

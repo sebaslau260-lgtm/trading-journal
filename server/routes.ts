@@ -1,22 +1,9 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "node:http";
-import OpenAI from "openai";
-
-let _openai: OpenAI | null = null;
-
-function getOpenAIClient(): OpenAI {
-  if (!_openai) {
-    const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      throw new Error("OpenAI API credentials missing: set AI_INTEGRATIONS_OPENAI_API_KEY or OPENAI_API_KEY");
-    }
-    _openai = new OpenAI({
-      apiKey,
-      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-    });
-  }
-  return _openai;
-}
+import { getOpenAIClient } from "./replit_integrations/openai";
+import { registerChatRoutes } from "./replit_integrations/chat";
+import { registerAudioRoutes } from "./replit_integrations/audio";
+import { registerImageRoutes } from "./replit_integrations/image";
 
 const MARKET_SYMBOLS = [
   { symbol: "^GSPC", label: "S&P 500", short: "SPX" },
@@ -41,13 +28,10 @@ async function fetchYahooQuote(symbol: string): Promise<{
     const encoded = encodeURIComponent(symbol);
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?interval=1d&range=1d`;
     const res = await fetch(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/json",
-      },
+      headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
     });
     if (!res.ok) return null;
-    const data = await res.json() as any;
+    const data = (await res.json()) as any;
     const meta = data?.chart?.result?.[0]?.meta;
     if (!meta) return null;
 
@@ -70,26 +54,36 @@ async function fetchYahooQuote(symbol: string): Promise<{
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // ── AI Integration Routes ─────────────────────────────────────────────────
+  registerChatRoutes(app);   // /api/conversations (text chat + CRUD)
+  registerAudioRoutes(app);  // /api/conversations/:id/voice
+  registerImageRoutes(app);  // /api/generate-image
 
+  // ── AI Market Brief ───────────────────────────────────────────────────────
   app.get("/api/market-summary", async (req: Request, res: Response) => {
     try {
       const quotes = await Promise.all(
         MARKET_SYMBOLS.map(async (s) => {
           const data = await fetchYahooQuote(s.symbol);
           return { ...s, data };
-        })
+        }),
       );
 
-      const validQuotes = quotes.filter(q => q.data !== null);
+      const validQuotes = quotes.filter((q) => q.data !== null);
 
-      const marketDataText = validQuotes.map(q => {
-        const d = q.data!;
-        const sign = d.change >= 0 ? "+" : "";
-        return `${q.label} (${q.short}): ${d.price} (${sign}${d.change}, ${sign}${d.changePct}%) | High: ${d.high} | Low: ${d.low}`;
-      }).join("\n");
+      const marketDataText = validQuotes
+        .map((q) => {
+          const d = q.data!;
+          const sign = d.change >= 0 ? "+" : "";
+          return `${q.label} (${q.short}): ${d.price} (${sign}${d.change}, ${sign}${d.changePct}%) | High: ${d.high} | Low: ${d.low}`;
+        })
+        .join("\n");
 
       const today = new Date().toLocaleDateString("en-US", {
-        weekday: "long", year: "numeric", month: "long", day: "numeric"
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
       });
 
       const prompt = `You are an elite trading analyst providing the daily after-close market brief for professional traders. Today is ${today}.
@@ -128,7 +122,7 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
       res.json({
         success: true,
         date: today,
-        quotes: validQuotes.map(q => ({ ...q.data, label: q.label, short: q.short })),
+        quotes: validQuotes.map((q) => ({ ...q.data, label: q.label, short: q.short })),
         summary,
         generatedAt: new Date().toISOString(),
       });
@@ -138,29 +132,33 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
     }
   });
 
+  // ── Economic Calendar ─────────────────────────────────────────────────────
   app.get("/api/economic-calendar", async (req: Request, res: Response) => {
     try {
       const { from, to } = req.query as { from?: string; to?: string };
       const now = new Date();
-      const startDate = from ? new Date(from) : new Date(now.getFullYear(), now.getMonth(), 1);
-      const endDate = to ? new Date(to) : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      const startDate = from
+        ? new Date(from)
+        : new Date(now.getFullYear(), now.getMonth(), 1);
+      const endDate = to
+        ? new Date(to)
+        : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-      const fromISO = startDate.toISOString();
-      const toISO = endDate.toISOString();
-
-      const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromISO)}&to=${encodeURIComponent(toISO)}`;
+      const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(startDate.toISOString())}&to=${encodeURIComponent(endDate.toISOString())}`;
       const response = await fetch(url, {
         headers: {
-          "Origin": "https://www.tradingview.com",
-          "Referer": "https://www.tradingview.com/",
+          Origin: "https://www.tradingview.com",
+          Referer: "https://www.tradingview.com/",
           "User-Agent": "Mozilla/5.0",
         },
       });
 
       if (!response.ok) throw new Error(`TradingView responded ${response.status}`);
-      const data = await response.json() as any;
+      const data = (await response.json()) as any;
 
-      const TRACKED_COUNTRIES = new Set(["US", "EU", "GB", "CN", "JP", "CA", "AU", "CH", "DE", "FR"]);
+      const TRACKED_COUNTRIES = new Set([
+        "US", "EU", "GB", "CN", "JP", "CA", "AU", "CH", "DE", "FR",
+      ]);
 
       const events = (data.result ?? [])
         .filter((e: any) => TRACKED_COUNTRIES.has(e.country) && e.importance >= 0)
@@ -178,15 +176,21 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
           scale: e.scale ?? null,
           comment: e.comment ? e.comment.slice(0, 200) : null,
         }))
-        .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        .sort(
+          (a: any, b: any) =>
+            new Date(a.date).getTime() - new Date(b.date).getTime(),
+        );
 
       res.json({ success: true, events, count: events.length });
     } catch (error) {
       console.error("Economic calendar error:", error);
-      res.status(500).json({ success: false, error: "Failed to fetch economic calendar" });
+      res
+        .status(500)
+        .json({ success: false, error: "Failed to fetch economic calendar" });
     }
   });
 
+  // ── AI Trade Review ───────────────────────────────────────────────────────
   app.post("/api/trade-review", async (req: Request, res: Response) => {
     try {
       const { trades, period = "week" } = req.body;
@@ -197,14 +201,24 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
 
       const closed = trades.filter((t: any) => t.status === "CLOSED");
       if (closed.length === 0) {
-        return res.status(400).json({ success: false, error: "No closed trades to analyse" });
+        return res
+          .status(400)
+          .json({ success: false, error: "No closed trades to analyse" });
       }
 
-      const tradeLines = closed.map((t: any, i: number) => {
-        const date = new Date(t.timestampOpen).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-        const rStr = t.rMultiple !== undefined ? `${t.rMultiple > 0 ? "+" : ""}${t.rMultiple}R` : "N/A";
-        return `${i + 1}. ${date} | ${t.direction} ${t.assetSymbol} (${t.assetClass}) | Entry: ${t.entryPrice} → Exit: ${t.exitPrice ?? "open"} | Stop: ${t.stopLoss} | Size: ${t.positionSize} | Risk: ${t.riskPercent}% | Result: ${rStr} | Strategy: ${t.strategyTag || "untagged"} | TF: ${t.timeframe || "—"} | Emotion: ${t.emotionTag} | Notes: "${t.notes || "none"}"`;
-      }).join("\n");
+      const tradeLines = closed
+        .map((t: any, i: number) => {
+          const date = new Date(t.timestampOpen).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+          });
+          const rStr =
+            t.rMultiple !== undefined
+              ? `${t.rMultiple > 0 ? "+" : ""}${t.rMultiple}R`
+              : "N/A";
+          return `${i + 1}. ${date} | ${t.direction} ${t.assetSymbol} (${t.assetClass}) | Entry: ${t.entryPrice} → Exit: ${t.exitPrice ?? "open"} | Stop: ${t.stopLoss} | Size: ${t.positionSize} | Risk: ${t.riskPercent}% | Result: ${rStr} | Strategy: ${t.strategyTag || "untagged"} | TF: ${t.timeframe || "—"} | Emotion: ${t.emotionTag} | Notes: "${t.notes || "none"}"`;
+        })
+        .join("\n");
 
       const wins = closed.filter((t: any) => (t.rMultiple ?? 0) > 0).length;
       const losses = closed.filter((t: any) => (t.rMultiple ?? 0) <= 0).length;
@@ -257,7 +271,6 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
       const reviewText = completion.choices[0]?.message?.content ?? "{}";
       const review = JSON.parse(reviewText);
 
-      const periodLabel = period === "week" ? "Weekly" : "Monthly";
       const now = new Date();
       const weekStart = new Date(now);
       weekStart.setDate(now.getDate() - 7);
@@ -265,21 +278,28 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
 
       res.json({
         success: true,
-        period: periodLabel,
+        period: period === "week" ? "Weekly" : "Monthly",
         dateRange,
         tradesAnalysed: closed.length,
-        stats: { wins, losses, winRate: Math.round(winRate * 10) / 10, totalR: Math.round(totalR * 100) / 100, avgR: Math.round(avgR * 100) / 100 },
+        stats: {
+          wins,
+          losses,
+          winRate: Math.round(winRate * 10) / 10,
+          totalR: Math.round(totalR * 100) / 100,
+          avgR: Math.round(avgR * 100) / 100,
+        },
         review,
         generatedAt: new Date().toISOString(),
       });
     } catch (error) {
       console.error("Trade review error:", error);
-      res.status(500).json({ success: false, error: "Failed to generate trade review" });
+      res
+        .status(500)
+        .json({ success: false, error: "Failed to generate trade review" });
     }
   });
 
-  // ── TradingView Webhook Integration ──────────────────────────────────────
-  // In-memory store (resets on restart; acceptable for MVP)
+  // ── TradingView Webhook ───────────────────────────────────────────────────
   interface TVWebhookAlert {
     id: string;
     receivedAt: string;
@@ -310,12 +330,13 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
     return isNaN(n) || v === null || v === undefined || v === "" ? null : n;
   }
 
-  // POST /api/tradingview/webhook — called by TradingView
   app.post("/api/tradingview/webhook", (req: Request, res: Response) => {
     try {
       const body: Record<string, unknown> = req.body ?? {};
-      const symbol = String(body.symbol ?? body.ticker ?? "").toUpperCase() || null;
-      if (!symbol) return res.status(400).json({ ok: false, error: "symbol/ticker required" });
+      const symbol =
+        String(body.symbol ?? body.ticker ?? "").toUpperCase() || null;
+      if (!symbol)
+        return res.status(400).json({ ok: false, error: "symbol/ticker required" });
 
       const action = normalizeTVAction(body.action ?? body.side ?? body.signal);
       const price = parseNum(body.price ?? body.close ?? body.entry);
@@ -323,7 +344,8 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
       const takeProfit = parseNum(body.take_profit ?? body.tp ?? body.target);
       const timeframe = body.timeframe ? String(body.timeframe) : null;
       const strategy = body.strategy ? String(body.strategy) : null;
-      const type: "TRADE" | "ALERT" = String(body.type ?? "").toUpperCase() === "ALERT" ? "ALERT" : "TRADE";
+      const type: "TRADE" | "ALERT" =
+        String(body.type ?? "").toUpperCase() === "ALERT" ? "ALERT" : "TRADE";
 
       const alert: TVWebhookAlert = {
         id: Date.now().toString() + Math.random().toString(36).slice(2, 7),
@@ -340,9 +362,11 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
       };
 
       tvAlerts.unshift(alert);
-      if (tvAlerts.length > 100) tvAlerts.pop(); // cap at 100
+      if (tvAlerts.length > 100) tvAlerts.pop();
 
-      console.log(`[TV Webhook] ${type} alert received: ${action ?? "ALERT"} ${symbol} @ ${price}`);
+      console.log(
+        `[TV Webhook] ${type} alert received: ${action ?? "ALERT"} ${symbol} @ ${price}`,
+      );
       res.json({ ok: true, id: alert.id });
     } catch (err) {
       console.error("[TV Webhook] Error:", err);
@@ -350,15 +374,14 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
     }
   });
 
-  // GET /api/tradingview/pending — app polls this
   app.get("/api/tradingview/pending", (_req: Request, res: Response) => {
     res.json({ ok: true, alerts: tvAlerts });
   });
 
-  // DELETE /api/tradingview/pending/:id — dismiss after import
   app.delete("/api/tradingview/pending/:id", (req: Request, res: Response) => {
-    const idx = tvAlerts.findIndex(a => a.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ ok: false, error: "Not found" });
+    const idx = tvAlerts.findIndex((a) => a.id === req.params.id);
+    if (idx === -1)
+      return res.status(404).json({ ok: false, error: "Not found" });
     tvAlerts.splice(idx, 1);
     res.json({ ok: true });
   });

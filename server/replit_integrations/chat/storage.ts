@@ -1,43 +1,78 @@
-import { db } from "../../db";
-import { conversations, messages } from "@shared/schema";
-import { eq, desc } from "drizzle-orm";
+import { randomUUID } from "crypto";
 
-export interface IChatStorage {
-  getConversation(id: number): Promise<typeof conversations.$inferSelect | undefined>;
-  getAllConversations(): Promise<(typeof conversations.$inferSelect)[]>;
-  createConversation(title: string): Promise<typeof conversations.$inferSelect>;
-  deleteConversation(id: number): Promise<void>;
-  getMessagesByConversation(conversationId: number): Promise<(typeof messages.$inferSelect)[]>;
-  createMessage(conversationId: number, role: string, content: string): Promise<typeof messages.$inferSelect>;
+export interface Conversation {
+  id: number;
+  title: string;
+  createdAt: string;
 }
 
-export const chatStorage: IChatStorage = {
-  async getConversation(id: number) {
-    const [conversation] = await db.select().from(conversations).where(eq(conversations.id, id));
+export interface Message {
+  id: number;
+  conversationId: number;
+  role: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface IChatStorage {
+  getConversation(id: number): Promise<Conversation | undefined>;
+  getAllConversations(): Promise<Conversation[]>;
+  createConversation(title: string): Promise<Conversation>;
+  deleteConversation(id: number): Promise<void>;
+  getMessagesByConversation(conversationId: number): Promise<Message[]>;
+  createMessage(conversationId: number, role: string, content: string): Promise<Message>;
+}
+
+class MemChatStorage implements IChatStorage {
+  private conversations: Map<number, Conversation> = new Map();
+  private messages: Map<number, Message> = new Map();
+  private nextConvId = 1;
+  private nextMsgId = 1;
+
+  async getConversation(id: number): Promise<Conversation | undefined> {
+    return this.conversations.get(id);
+  }
+
+  async getAllConversations(): Promise<Conversation[]> {
+    return Array.from(this.conversations.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  }
+
+  async createConversation(title: string): Promise<Conversation> {
+    const conversation: Conversation = {
+      id: this.nextConvId++,
+      title,
+      createdAt: new Date().toISOString(),
+    };
+    this.conversations.set(conversation.id, conversation);
     return conversation;
-  },
+  }
 
-  async getAllConversations() {
-    return db.select().from(conversations).orderBy(desc(conversations.createdAt));
-  },
+  async deleteConversation(id: number): Promise<void> {
+    this.conversations.delete(id);
+    for (const [msgId, msg] of this.messages) {
+      if (msg.conversationId === id) this.messages.delete(msgId);
+    }
+  }
 
-  async createConversation(title: string) {
-    const [conversation] = await db.insert(conversations).values({ title }).returning();
-    return conversation;
-  },
+  async getMessagesByConversation(conversationId: number): Promise<Message[]> {
+    return Array.from(this.messages.values())
+      .filter((m) => m.conversationId === conversationId)
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
 
-  async deleteConversation(id: number) {
-    await db.delete(messages).where(eq(messages.conversationId, id));
-    await db.delete(conversations).where(eq(conversations.id, id));
-  },
-
-  async getMessagesByConversation(conversationId: number) {
-    return db.select().from(messages).where(eq(messages.conversationId, conversationId)).orderBy(messages.createdAt);
-  },
-
-  async createMessage(conversationId: number, role: string, content: string) {
-    const [message] = await db.insert(messages).values({ conversationId, role, content }).returning();
+  async createMessage(conversationId: number, role: string, content: string): Promise<Message> {
+    const message: Message = {
+      id: this.nextMsgId++,
+      conversationId,
+      role,
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    this.messages.set(message.id, message);
     return message;
-  },
-};
+  }
+}
 
+export const chatStorage: IChatStorage = new MemChatStorage();
