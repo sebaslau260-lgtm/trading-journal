@@ -829,14 +829,18 @@ async function main() {
   setupBodyParsing(app);
   setupRequestLogging(app);
   configureWebApp(app);
+  const port = parseInt(process.env.PORT || "8081", 10);
+  const httpServer = createServer2(app);
+  await new Promise((resolve2) => {
+    httpServer.listen({ port, host: "0.0.0.0" }, () => {
+      log(`express server serving on port ${port}`);
+      resolve2();
+    });
+  });
   await registerRoutes(app);
   configureSpaFallback(app);
   setupErrorHandler(app);
-  const port = parseInt(process.env.PORT || "8081", 10);
-  const httpServer = createServer2(app);
-  httpServer.listen({ port, host: "0.0.0.0" }, () => {
-    log(`express server serving on port ${port}`);
-  });
+  log("All routes registered \u2014 server fully ready");
 }
 main().catch((err) => {
   console.error("Fatal startup error:", err);

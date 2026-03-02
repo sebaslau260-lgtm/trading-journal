@@ -154,33 +154,42 @@ function configureSpaFallback(app: express.Application) {
 }
 
 // ---------------------------------------------------------------------------
-// Main — all setup completes before the server starts listening
+// Main — server starts listening immediately; routes registered while live
 // ---------------------------------------------------------------------------
 
 async function main() {
-  // 1. Middleware
+  // 1. Middleware (synchronous)
   setupCors(app);
   setupBodyParsing(app);
   setupRequestLogging(app);
 
-  // 2. Static web app (dist/)
+  // 2. Static web app from dist/ (synchronous — just registers handlers)
   configureWebApp(app);
 
-  // 3. API routes — must complete before listen()
-  await registerRoutes(app);
-
-  // 4. SPA catch-all (after API routes so /api/* is never caught here)
-  configureSpaFallback(app);
-
-  // 5. Error handler (always last)
-  setupErrorHandler(app);
-
-  // 6. Start listening — everything is registered by this point
+  // 3. Start listening NOW so Cloud Run health checks succeed immediately.
+  //    /health (registered above main) and / (registered in configureWebApp)
+  //    are already available as soon as the socket opens.
   const port = parseInt(process.env.PORT || "8081", 10);
   const httpServer = createServer(app);
-  httpServer.listen({ port, host: "0.0.0.0" }, () => {
-    log(`express server serving on port ${port}`);
+  await new Promise<void>((resolve) => {
+    httpServer.listen({ port, host: "0.0.0.0" }, () => {
+      log(`express server serving on port ${port}`);
+      resolve();
+    });
   });
+
+  // 4. API routes — registered while server is already live.
+  //    Any request that arrives before this completes will get a 404 from
+  //    the SPA fallback, which is acceptable during the brief startup window.
+  await registerRoutes(app);
+
+  // 5. SPA catch-all (after API routes so /api/* is never caught here)
+  configureSpaFallback(app);
+
+  // 6. Error handler (always last)
+  setupErrorHandler(app);
+
+  log("All routes registered — server fully ready");
 }
 
 main().catch((err) => {
