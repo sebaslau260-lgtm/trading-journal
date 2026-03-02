@@ -165,14 +165,30 @@ function setupHealthCheck(app: express.Application) {
 }
 
 function configureExpoAndLanding(app: express.Application) {
-  const templatePath = path.resolve(
-    process.cwd(),
-    "server",
-    "templates",
-    "landing-page.html",
-  );
-  const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
-  const appName = getAppName();
+  // Lazily load template and app name only on first HTML request to avoid
+  // blocking file I/O at startup before health checks can respond.
+  let landingPageTemplate: string | null = null;
+  let appName: string | null = null;
+
+  function getLandingTemplate(): string {
+    if (landingPageTemplate === null) {
+      const templatePath = path.resolve(
+        process.cwd(),
+        "server",
+        "templates",
+        "landing-page.html",
+      );
+      landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
+    }
+    return landingPageTemplate;
+  }
+
+  function getCachedAppName(): string {
+    if (appName === null) {
+      appName = getAppName();
+    }
+    return appName;
+  }
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith("/api")) {
@@ -196,8 +212,8 @@ function configureExpoAndLanding(app: express.Application) {
       return serveLandingPage({
         req,
         res,
-        landingPageTemplate,
-        appName,
+        landingPageTemplate: getLandingTemplate(),
+        appName: getCachedAppName(),
       });
     }
 
@@ -234,6 +250,21 @@ function setupErrorHandler(app: express.Application) {
 const port = parseInt(process.env.PORT || "5000", 10);
 const httpServer = createServer(app);
 
+// Register health check routes as the very first handlers before any file I/O
+// or complex middleware, so they respond immediately to health check pings.
+app.get("/health", (_req: Request, res: Response) => {
+  res.status(200).json({ ok: true });
+});
+
+app.get("/", (req: Request, res: Response, next: NextFunction) => {
+  const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
+  if (!acceptsHtml) {
+    return res.status(200).json({ ok: true });
+  }
+  next();
+});
+
+// Start listening immediately so the port is available before any slow setup.
 httpServer.listen({ port, host: "0.0.0.0" }, () => {
   log(`express server serving on port ${port}`);
 });
@@ -241,7 +272,6 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
 (async () => {
   setupCors(app);
   setupBodyParsing(app);
-  setupHealthCheck(app);
   setupRequestLogging(app);
 
   configureExpoAndLanding(app);

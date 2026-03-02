@@ -411,20 +411,27 @@ function serveLandingPage({
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(200).send(html);
 }
-function setupHealthCheck(app2) {
-  app2.get("/health", (_req, res) => {
-    res.status(200).json({ ok: true });
-  });
-}
 function configureExpoAndLanding(app2) {
-  const templatePath = path.resolve(
-    process.cwd(),
-    "server",
-    "templates",
-    "landing-page.html"
-  );
-  const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
-  const appName = getAppName();
+  let landingPageTemplate = null;
+  let appName = null;
+  function getLandingTemplate() {
+    if (landingPageTemplate === null) {
+      const templatePath = path.resolve(
+        process.cwd(),
+        "server",
+        "templates",
+        "landing-page.html"
+      );
+      landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
+    }
+    return landingPageTemplate;
+  }
+  function getCachedAppName() {
+    if (appName === null) {
+      appName = getAppName();
+    }
+    return appName;
+  }
   app2.use((req, res, next) => {
     if (req.path.startsWith("/api")) {
       return next();
@@ -444,8 +451,8 @@ function configureExpoAndLanding(app2) {
       return serveLandingPage({
         req,
         res,
-        landingPageTemplate,
-        appName
+        landingPageTemplate: getLandingTemplate(),
+        appName: getCachedAppName()
       });
     }
     next();
@@ -468,13 +475,22 @@ function setupErrorHandler(app2) {
 }
 var port = parseInt(process.env.PORT || "5000", 10);
 var httpServer = createServer2(app);
+app.get("/health", (_req, res) => {
+  res.status(200).json({ ok: true });
+});
+app.get("/", (req, res, next) => {
+  const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
+  if (!acceptsHtml) {
+    return res.status(200).json({ ok: true });
+  }
+  next();
+});
 httpServer.listen({ port, host: "0.0.0.0" }, () => {
   log(`express server serving on port ${port}`);
 });
 (async () => {
   setupCors(app);
   setupBodyParsing(app);
-  setupHealthCheck(app);
   setupRequestLogging(app);
   configureExpoAndLanding(app);
   await registerRoutes(app);
