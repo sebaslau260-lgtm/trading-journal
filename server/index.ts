@@ -109,8 +109,18 @@ function setupErrorHandler(app: express.Application) {
 // SPA static file serving from dist/
 // ---------------------------------------------------------------------------
 
+// index.html is read into memory once at startup — no per-request disk I/O
+let indexHtmlCache: Buffer | null = null;
+
+function serveIndexHtml(res: Response) {
+  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(indexHtmlCache);
+}
+
 function configureWebApp(app: express.Application) {
   const distPath = path.resolve(process.cwd(), "dist");
+  const indexPath = path.join(distPath, "index.html");
 
   if (!fs.existsSync(distPath)) {
     log(
@@ -119,10 +129,21 @@ function configureWebApp(app: express.Application) {
     return;
   }
 
-  // index.html — no cache so browsers always fetch the latest entry point
-  app.get("/", (_req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    res.sendFile(path.join(distPath, "index.html"));
+  // Pre-load index.html into memory so the root handler responds instantly
+  if (fs.existsSync(indexPath)) {
+    indexHtmlCache = fs.readFileSync(indexPath);
+    log("index.html cached in memory");
+  }
+
+  // Root handler — dual purpose:
+  //   • Health check probes (no text/html Accept) → instant 200 OK
+  //   • Browser requests                          → SPA from memory
+  app.get("/", (req: Request, res: Response) => {
+    const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
+    if (!acceptsHtml || !indexHtmlCache) {
+      return res.status(200).send("OK");
+    }
+    serveIndexHtml(res);
   });
 
   // All other static files (hashed JS/CSS/fonts) — cache forever
@@ -136,16 +157,13 @@ function configureWebApp(app: express.Application) {
   log("Serving web app from dist/");
 }
 
-// SPA fallback: any non-API GET that accepts HTML gets index.html
-// This enables client-side routing (expo-router handles the URL).
+// SPA fallback: any non-API GET that accepts HTML gets index.html (from memory)
 function configureSpaFallback(app: express.Application) {
-  const indexPath = path.resolve(process.cwd(), "dist", "index.html");
-
   app.use((req: Request, res: Response) => {
     const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
 
-    if (acceptsHtml && fs.existsSync(indexPath)) {
-      return res.sendFile(indexPath);
+    if (acceptsHtml && indexHtmlCache) {
+      return serveIndexHtml(res);
     }
 
     // Non-HTML requests for unknown paths → 404

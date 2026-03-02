@@ -794,17 +794,31 @@ function setupErrorHandler(app2) {
     return res.status(status).json({ message });
   });
 }
+var indexHtmlCache = null;
+function serveIndexHtml(res) {
+  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(indexHtmlCache);
+}
 function configureWebApp(app2) {
   const distPath = path.resolve(process.cwd(), "dist");
+  const indexPath = path.join(distPath, "index.html");
   if (!fs.existsSync(distPath)) {
     log(
       "WARNING: dist/ folder not found. Run 'npx expo export --platform web' to build."
     );
     return;
   }
-  app2.get("/", (_req, res) => {
-    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    res.sendFile(path.join(distPath, "index.html"));
+  if (fs.existsSync(indexPath)) {
+    indexHtmlCache = fs.readFileSync(indexPath);
+    log("index.html cached in memory");
+  }
+  app2.get("/", (req, res) => {
+    const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
+    if (!acceptsHtml || !indexHtmlCache) {
+      return res.status(200).send("OK");
+    }
+    serveIndexHtml(res);
   });
   app2.use(
     express2.static(distPath, {
@@ -815,11 +829,10 @@ function configureWebApp(app2) {
   log("Serving web app from dist/");
 }
 function configureSpaFallback(app2) {
-  const indexPath = path.resolve(process.cwd(), "dist", "index.html");
   app2.use((req, res) => {
     const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
-    if (acceptsHtml && fs.existsSync(indexPath)) {
-      return res.sendFile(indexPath);
+    if (acceptsHtml && indexHtmlCache) {
+      return serveIndexHtml(res);
     }
     res.status(404).json({ error: "Not found" });
   });
