@@ -13,8 +13,8 @@ Trade Daily is a mobile-first trading journal and analytics platform built with 
 - **UI**: Dark-first design (deep navy + electric cyan + profit/loss green/red)
 
 ### Backend (Express)
-- Minimal Express server serving the landing page and API routes
-- Port: 5000
+- Express server serving the Expo web app (SPA from `dist/`) and API routes
+- Port: 5000 in dev, 8081 in production
 
 ## File Structure
 
@@ -86,6 +86,21 @@ All data is stored locally using AsyncStorage with these keys:
 - Public API keys stored in env vars: `EXPO_PUBLIC_REVENUECAT_TEST_API_KEY`, `EXPO_PUBLIC_REVENUECAT_IOS_API_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY`
 - Server project/app IDs stored in: `REVENUECAT_PROJECT_ID`, `REVENUECAT_TEST_STORE_APP_ID`, `REVENUECAT_APPLE_APP_STORE_APP_ID`, `REVENUECAT_GOOGLE_PLAY_STORE_APP_ID`
 
+## Deployment
+- **Build**: `node scripts/build.js` runs `expo export --platform web` → `dist/`
+- **Run**: `NODE_ENV=production PORT=8081 node server_dist/index.js`
+- `dist/` is committed as a fallback if the build step fails during deployment
+- `index.html` is served with `no-cache` headers; hashed JS/CSS assets cached for 1 year
+- SPA routing: all non-API browser requests fall through to `dist/index.html`
+
+## AI Integration
+- **Shared client**: `server/replit_integrations/openai.ts` — single `getOpenAIClient()` used everywhere
+- **Chat routes**: `POST /api/conversations/:id/messages` (SSE streaming text chat)
+- **Voice routes**: `POST /api/conversations/:id/voice` (speech in → streaming audio out)
+- **Image routes**: `POST /api/generate-image` (DALL-E image generation)
+- **Market summary**: `GET /api/market-summary` — live Yahoo Finance quotes + GPT-5.2 analysis
+- **Trade review**: `POST /api/trade-review` — GPT-5.2 coaching analysis of closed trades
+
 ## Workflows
 - **Start Backend**: `npm run server:dev` (port 5000)
-- **Start Frontend**: `npm run expo:dev` (port 8081)
+- **Start Frontend**: `npm run expo:dev` (port 8081, for mobile dev via Expo Go)

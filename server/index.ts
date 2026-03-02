@@ -15,80 +15,15 @@ declare module "http" {
 }
 
 // ---------------------------------------------------------------------------
-// Root handlers — registered FIRST, before all middleware, zero overhead.
-// Both always return 200.
+// Health check — registered first, always 200, no async work
 // ---------------------------------------------------------------------------
 
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).send("OK");
 });
 
-// landingPageTemplate and appName are populated before listen() is called,
-// so by the time any request arrives they are already set.
-let landingPageTemplate = "";
-let appName = "App Landing Page";
-
-app.get("/", async (req: Request, res: Response) => {
-  const platform = req.header("expo-platform");
-  if (platform === "ios" || platform === "android") {
-    return serveExpoManifest(platform, req, res);
-  }
-
-  const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
-  if (acceptsHtml && landingPageTemplate) {
-    return serveLandingPage(req, res);
-  }
-
-  res.status(200).send("OK");
-});
-
 // ---------------------------------------------------------------------------
-// Manifest helper
-// ---------------------------------------------------------------------------
-
-async function serveExpoManifest(platform: string, req: Request, res: Response) {
-  const manifestPath = path.resolve(
-    process.cwd(),
-    "static-build",
-    platform,
-    "manifest.json",
-  );
-
-  try {
-    let manifest = await fs.promises.readFile(manifestPath, "utf-8");
-    const host = req.header("x-forwarded-host") || req.get("host");
-    if (host) {
-      manifest = manifest.replace(/https?:\/\/[^/"]+/g, `https://${host}`);
-    }
-    res.setHeader("expo-protocol-version", "1");
-    res.setHeader("expo-sfv-version", "0");
-    res.setHeader("content-type", "application/json");
-    res.send(manifest);
-  } catch {
-    res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Landing page helper
-// ---------------------------------------------------------------------------
-
-function serveLandingPage(req: Request, res: Response) {
-  const protocol = req.header("x-forwarded-proto") || req.protocol || "https";
-  const host = req.header("x-forwarded-host") || req.get("host");
-  const baseUrl = `${protocol}://${host}`;
-
-  const html = landingPageTemplate
-    .replace(/BASE_URL_PLACEHOLDER/g, baseUrl)
-    .replace(/EXPS_URL_PLACEHOLDER/g, host ?? "")
-    .replace(/APP_NAME_PLACEHOLDER/g, appName);
-
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.status(200).send(html);
-}
-
-// ---------------------------------------------------------------------------
-// Middleware setup functions
+// Middleware setup helpers
 // ---------------------------------------------------------------------------
 
 function setupCors(app: express.Application) {
@@ -99,9 +34,9 @@ function setupCors(app: express.Application) {
       origins.add(`https://${process.env.REPLIT_DEV_DOMAIN}`);
     }
     if (process.env.REPLIT_DOMAINS) {
-      process.env.REPLIT_DOMAINS.split(",").forEach((d) => {
-        origins.add(`https://${d.trim()}`);
-      });
+      process.env.REPLIT_DOMAINS.split(",").forEach((d) =>
+        origins.add(`https://${d.trim()}`),
+      );
     }
 
     const origin = req.header("origin");
@@ -136,7 +71,7 @@ function setupRequestLogging(app: express.Application) {
   app.use((req, res, next) => {
     const start = Date.now();
     const reqPath = req.path;
-    let capturedJsonResponse: Record<string, unknown> | undefined = undefined;
+    let capturedJsonResponse: Record<string, unknown> | undefined;
 
     const originalResJson = res.json;
     res.json = function (bodyJson, ...args) {
@@ -159,21 +94,6 @@ function setupRequestLogging(app: express.Application) {
   });
 }
 
-function configureStaticAssets(app: express.Application) {
-  app.get("/manifest", async (req: Request, res: Response) => {
-    const platform = req.header("expo-platform");
-    if (platform === "ios" || platform === "android") {
-      return serveExpoManifest(platform, req, res);
-    }
-    res.status(400).json({ error: "Missing expo-platform header" });
-  });
-
-  app.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
-  app.use(express.static(path.resolve(process.cwd(), "static-build")));
-
-  log("Expo routing: Checking expo-platform header on / and /manifest");
-}
-
 function setupErrorHandler(app: express.Application) {
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     const error = err as { status?: number; statusCode?: number; message?: string };
@@ -186,43 +106,76 @@ function setupErrorHandler(app: express.Application) {
 }
 
 // ---------------------------------------------------------------------------
-// Main — everything initialised before the server starts accepting connections
+// SPA static file serving from dist/
+// ---------------------------------------------------------------------------
+
+function configureWebApp(app: express.Application) {
+  const distPath = path.resolve(process.cwd(), "dist");
+
+  if (!fs.existsSync(distPath)) {
+    log(
+      "WARNING: dist/ folder not found. Run 'npx expo export --platform web' to build.",
+    );
+    return;
+  }
+
+  // index.html — no cache so browsers always fetch the latest entry point
+  app.get("/", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.sendFile(path.join(distPath, "index.html"));
+  });
+
+  // All other static files (hashed JS/CSS/fonts) — cache forever
+  app.use(
+    express.static(distPath, {
+      maxAge: "1y",
+      immutable: true,
+    }),
+  );
+
+  log("Serving web app from dist/");
+}
+
+// SPA fallback: any non-API GET that accepts HTML gets index.html
+// This enables client-side routing (expo-router handles the URL).
+function configureSpaFallback(app: express.Application) {
+  const indexPath = path.resolve(process.cwd(), "dist", "index.html");
+
+  app.use((req: Request, res: Response) => {
+    const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
+
+    if (acceptsHtml && fs.existsSync(indexPath)) {
+      return res.sendFile(indexPath);
+    }
+
+    // Non-HTML requests for unknown paths → 404
+    res.status(404).json({ error: "Not found" });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Main — all setup completes before the server starts listening
 // ---------------------------------------------------------------------------
 
 async function main() {
-  // 1. Load static assets that routes may depend on
-  try {
-    landingPageTemplate = await fs.promises.readFile(
-      path.resolve(process.cwd(), "server", "templates", "landing-page.html"),
-      "utf-8",
-    );
-  } catch {
-    log("Landing page template not found — landing page disabled");
-  }
-
-  try {
-    const raw = await fs.promises.readFile(
-      path.resolve(process.cwd(), "app.json"),
-      "utf-8",
-    );
-    appName = JSON.parse(raw)?.expo?.name || "App Landing Page";
-  } catch {
-    // keep default
-  }
-
-  // 2. Register middleware (after the root GET handlers above)
+  // 1. Middleware
   setupCors(app);
   setupBodyParsing(app);
   setupRequestLogging(app);
-  configureStaticAssets(app);
 
-  // 3. Register all API routes — must complete before listen()
+  // 2. Static web app (dist/)
+  configureWebApp(app);
+
+  // 3. API routes — must complete before listen()
   await registerRoutes(app);
 
-  // 4. Error handler last (after all routes)
+  // 4. SPA catch-all (after API routes so /api/* is never caught here)
+  configureSpaFallback(app);
+
+  // 5. Error handler (always last)
   setupErrorHandler(app);
 
-  // 5. Start listening — all routes are registered by this point
+  // 6. Start listening — everything is registered by this point
   const port = parseInt(process.env.PORT || "8081", 10);
   const httpServer = createServer(app);
   httpServer.listen({ port, host: "0.0.0.0" }, () => {

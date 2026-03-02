@@ -677,48 +677,6 @@ var log = console.log;
 app.get("/health", (_req, res) => {
   res.status(200).send("OK");
 });
-var landingPageTemplate = "";
-var appName = "App Landing Page";
-app.get("/", async (req, res) => {
-  const platform = req.header("expo-platform");
-  if (platform === "ios" || platform === "android") {
-    return serveExpoManifest(platform, req, res);
-  }
-  const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
-  if (acceptsHtml && landingPageTemplate) {
-    return serveLandingPage(req, res);
-  }
-  res.status(200).send("OK");
-});
-async function serveExpoManifest(platform, req, res) {
-  const manifestPath = path.resolve(
-    process.cwd(),
-    "static-build",
-    platform,
-    "manifest.json"
-  );
-  try {
-    let manifest = await fs.promises.readFile(manifestPath, "utf-8");
-    const host = req.header("x-forwarded-host") || req.get("host");
-    if (host) {
-      manifest = manifest.replace(/https?:\/\/[^/"]+/g, `https://${host}`);
-    }
-    res.setHeader("expo-protocol-version", "1");
-    res.setHeader("expo-sfv-version", "0");
-    res.setHeader("content-type", "application/json");
-    res.send(manifest);
-  } catch {
-    res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
-  }
-}
-function serveLandingPage(req, res) {
-  const protocol = req.header("x-forwarded-proto") || req.protocol || "https";
-  const host = req.header("x-forwarded-host") || req.get("host");
-  const baseUrl = `${protocol}://${host}`;
-  const html = landingPageTemplate.replace(/BASE_URL_PLACEHOLDER/g, baseUrl).replace(/EXPS_URL_PLACEHOLDER/g, host ?? "").replace(/APP_NAME_PLACEHOLDER/g, appName);
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.status(200).send(html);
-}
 function setupCors(app2) {
   app2.use((req, res, next) => {
     const origins = /* @__PURE__ */ new Set();
@@ -726,9 +684,9 @@ function setupCors(app2) {
       origins.add(`https://${process.env.REPLIT_DEV_DOMAIN}`);
     }
     if (process.env.REPLIT_DOMAINS) {
-      process.env.REPLIT_DOMAINS.split(",").forEach((d) => {
-        origins.add(`https://${d.trim()}`);
-      });
+      process.env.REPLIT_DOMAINS.split(",").forEach(
+        (d) => origins.add(`https://${d.trim()}`)
+      );
     }
     const origin = req.header("origin");
     const isLocalhost = origin?.startsWith("http://localhost:") || origin?.startsWith("http://127.0.0.1:");
@@ -756,7 +714,7 @@ function setupRequestLogging(app2) {
   app2.use((req, res, next) => {
     const start = Date.now();
     const reqPath = req.path;
-    let capturedJsonResponse = void 0;
+    let capturedJsonResponse;
     const originalResJson = res.json;
     res.json = function(bodyJson, ...args) {
       capturedJsonResponse = bodyJson;
@@ -775,18 +733,6 @@ function setupRequestLogging(app2) {
     next();
   });
 }
-function configureStaticAssets(app2) {
-  app2.get("/manifest", async (req, res) => {
-    const platform = req.header("expo-platform");
-    if (platform === "ios" || platform === "android") {
-      return serveExpoManifest(platform, req, res);
-    }
-    res.status(400).json({ error: "Missing expo-platform header" });
-  });
-  app2.use("/assets", express2.static(path.resolve(process.cwd(), "assets")));
-  app2.use(express2.static(path.resolve(process.cwd(), "static-build")));
-  log("Expo routing: Checking expo-platform header on / and /manifest");
-}
 function setupErrorHandler(app2) {
   app2.use((err, _req, res, next) => {
     const error = err;
@@ -797,28 +743,43 @@ function setupErrorHandler(app2) {
     return res.status(status).json({ message });
   });
 }
+function configureWebApp(app2) {
+  const distPath = path.resolve(process.cwd(), "dist");
+  if (!fs.existsSync(distPath)) {
+    log(
+      "WARNING: dist/ folder not found. Run 'npx expo export --platform web' to build."
+    );
+    return;
+  }
+  app2.get("/", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.sendFile(path.join(distPath, "index.html"));
+  });
+  app2.use(
+    express2.static(distPath, {
+      maxAge: "1y",
+      immutable: true
+    })
+  );
+  log("Serving web app from dist/");
+}
+function configureSpaFallback(app2) {
+  const indexPath = path.resolve(process.cwd(), "dist", "index.html");
+  app2.use((req, res) => {
+    const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
+    if (acceptsHtml && fs.existsSync(indexPath)) {
+      return res.sendFile(indexPath);
+    }
+    res.status(404).json({ error: "Not found" });
+  });
+}
 async function main() {
-  try {
-    landingPageTemplate = await fs.promises.readFile(
-      path.resolve(process.cwd(), "server", "templates", "landing-page.html"),
-      "utf-8"
-    );
-  } catch {
-    log("Landing page template not found \u2014 landing page disabled");
-  }
-  try {
-    const raw = await fs.promises.readFile(
-      path.resolve(process.cwd(), "app.json"),
-      "utf-8"
-    );
-    appName = JSON.parse(raw)?.expo?.name || "App Landing Page";
-  } catch {
-  }
   setupCors(app);
   setupBodyParsing(app);
   setupRequestLogging(app);
-  configureStaticAssets(app);
+  configureWebApp(app);
   await registerRoutes(app);
+  configureSpaFallback(app);
   setupErrorHandler(app);
   const port = parseInt(process.env.PORT || "8081", 10);
   const httpServer = createServer2(app);
