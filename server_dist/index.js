@@ -308,6 +308,16 @@ var app = express();
 var log = console.log;
 var landingPageTemplate = "";
 var appName = "App Landing Page";
+app.get("/health", (_req, res) => {
+  res.status(200).json({ ok: true });
+});
+app.get("/", (req, res, next) => {
+  const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
+  if (!acceptsHtml) {
+    return res.status(200).send("OK");
+  }
+  next();
+});
 function setupCors(app2) {
   app2.use((req, res, next) => {
     const origins = /* @__PURE__ */ new Set();
@@ -349,7 +359,7 @@ function setupBodyParsing(app2) {
 function setupRequestLogging(app2) {
   app2.use((req, res, next) => {
     const start = Date.now();
-    const path2 = req.path;
+    const reqPath = req.path;
     let capturedJsonResponse = void 0;
     const originalResJson = res.json;
     res.json = function(bodyJson, ...args) {
@@ -357,9 +367,9 @@ function setupRequestLogging(app2) {
       return originalResJson.apply(res, [bodyJson, ...args]);
     };
     res.on("finish", () => {
-      if (!path2.startsWith("/api")) return;
+      if (!reqPath.startsWith("/api")) return;
       const duration = Date.now() - start;
-      let logLine = `${req.method} ${path2} ${res.statusCode} in ${duration}ms`;
+      let logLine = `${req.method} ${reqPath} ${res.statusCode} in ${duration}ms`;
       if (capturedJsonResponse) {
         logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
       }
@@ -371,26 +381,29 @@ function setupRequestLogging(app2) {
     next();
   });
 }
-function serveExpoManifest(platform, res) {
+async function serveExpoManifest(platform, req, res) {
   const manifestPath = path.resolve(
     process.cwd(),
     "static-build",
     platform,
     "manifest.json"
   );
-  if (!fs.existsSync(manifestPath)) {
-    return res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
+  try {
+    let manifest = await fs.promises.readFile(manifestPath, "utf-8");
+    const forwardedHost = req.header("x-forwarded-host");
+    const host = forwardedHost || req.get("host");
+    if (host) {
+      manifest = manifest.replace(/https?:\/\/[^/"]+/g, `https://${host}`);
+    }
+    res.setHeader("expo-protocol-version", "1");
+    res.setHeader("expo-sfv-version", "0");
+    res.setHeader("content-type", "application/json");
+    res.send(manifest);
+  } catch {
+    res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
   }
-  res.setHeader("expo-protocol-version", "1");
-  res.setHeader("expo-sfv-version", "0");
-  res.setHeader("content-type", "application/json");
-  const manifest = fs.readFileSync(manifestPath, "utf-8");
-  res.send(manifest);
 }
-function serveLandingPage({
-  req,
-  res
-}) {
+function serveLandingPage(req, res) {
   const forwardedProto = req.header("x-forwarded-proto");
   const protocol = forwardedProto || req.protocol || "https";
   const forwardedHost = req.header("x-forwarded-host");
@@ -402,23 +415,15 @@ function serveLandingPage({
   res.status(200).send(html);
 }
 function configureExpoAndLanding(app2) {
-  app2.use((req, res, next) => {
-    if (req.path.startsWith("/api")) {
-      return next();
-    }
-    if (req.path !== "/" && req.path !== "/manifest") {
-      return next();
-    }
+  app2.use(async (req, res, next) => {
+    if (req.path.startsWith("/api")) return next();
+    if (req.path !== "/" && req.path !== "/manifest") return next();
     const platform = req.header("expo-platform");
-    if (platform && (platform === "ios" || platform === "android")) {
-      return serveExpoManifest(platform, res);
+    if (platform === "ios" || platform === "android") {
+      return serveExpoManifest(platform, req, res);
     }
-    if (req.path === "/") {
-      const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
-      if (!acceptsHtml || !landingPageTemplate) {
-        return res.status(200).json({ ok: true });
-      }
-      return serveLandingPage({ req, res });
+    if (req.path === "/" && landingPageTemplate) {
+      return serveLandingPage(req, res);
     }
     next();
   });
@@ -432,17 +437,12 @@ function setupErrorHandler(app2) {
     const status = error.status || error.statusCode || 500;
     const message = error.message || "Internal Server Error";
     console.error("Internal Server Error:", err);
-    if (res.headersSent) {
-      return next(err);
-    }
+    if (res.headersSent) return next(err);
     return res.status(status).json({ message });
   });
 }
 var port = parseInt(process.env.PORT || "8081", 10);
 var httpServer = createServer2(app);
-app.get("/health", (_req, res) => {
-  res.status(200).json({ ok: true });
-});
 setupCors(app);
 setupBodyParsing(app);
 setupRequestLogging(app);
@@ -460,7 +460,7 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     );
     landingPageTemplate = await fs.promises.readFile(templatePath, "utf-8");
   } catch {
-    log("Landing page template not found \u2014 JSON responses will be used for /");
+    log("Landing page template not found \u2014 landing page will not be served");
   }
   try {
     const appJsonPath = path.resolve(process.cwd(), "app.json");

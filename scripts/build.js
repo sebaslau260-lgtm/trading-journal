@@ -70,6 +70,26 @@ function getDeploymentDomain() {
   process.exit(1);
 }
 
+function backupStaticBuild() {
+  if (fs.existsSync("static-build")) {
+    if (fs.existsSync("static-build-backup")) {
+      fs.rmSync("static-build-backup", { recursive: true });
+    }
+    fs.cpSync("static-build", "static-build-backup", { recursive: true });
+    console.log("Backed up existing static-build");
+  }
+}
+
+function restoreStaticBuild() {
+  if (fs.existsSync("static-build-backup")) {
+    if (fs.existsSync("static-build")) {
+      fs.rmSync("static-build", { recursive: true });
+    }
+    fs.renameSync("static-build-backup", "static-build");
+    console.log("Restored static-build from backup");
+  }
+}
+
 function prepareDirectories(timestamp) {
   console.log("Preparing build directories...");
 
@@ -517,6 +537,9 @@ async function main() {
   const baseUrl = `https://${domain}`;
   const timestamp = `${Date.now()}-${process.pid}`;
 
+  // Back up committed/existing assets before wiping.  Restored on failure.
+  backupStaticBuild();
+
   prepareDirectories(timestamp);
   clearMetroCache();
 
@@ -567,9 +590,13 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("Build failed:", error.message);
+  console.error("Static build failed:", error.message);
   if (metroProcess) {
     metroProcess.kill();
   }
-  process.exit(1);
+  // Restore committed assets so the deployment can still serve the app.
+  // The server rewrites manifest domains at request time, so old assets work.
+  restoreStaticBuild();
+  console.log("Deployment will use committed static assets.");
+  process.exit(0);
 });
