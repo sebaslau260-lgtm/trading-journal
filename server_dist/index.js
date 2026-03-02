@@ -309,15 +309,48 @@ var log = console.log;
 var landingPageTemplate = "";
 var appName = "App Landing Page";
 app.get("/health", (_req, res) => {
-  res.status(200).json({ ok: true });
+  res.status(200).send("OK");
 });
-app.get("/", (req, res, next) => {
-  const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
-  if (!acceptsHtml) {
-    return res.status(200).send("OK");
+app.get("/", async (req, res) => {
+  const platform = req.header("expo-platform");
+  if (platform === "ios" || platform === "android") {
+    return serveExpoManifest(platform, req, res);
   }
-  next();
+  const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
+  if (acceptsHtml && landingPageTemplate) {
+    return serveLandingPage(req, res);
+  }
+  res.status(200).send("OK");
 });
+async function serveExpoManifest(platform, req, res) {
+  const manifestPath = path.resolve(
+    process.cwd(),
+    "static-build",
+    platform,
+    "manifest.json"
+  );
+  try {
+    let manifest = await fs.promises.readFile(manifestPath, "utf-8");
+    const host = req.header("x-forwarded-host") || req.get("host");
+    if (host) {
+      manifest = manifest.replace(/https?:\/\/[^/"]+/g, `https://${host}`);
+    }
+    res.setHeader("expo-protocol-version", "1");
+    res.setHeader("expo-sfv-version", "0");
+    res.setHeader("content-type", "application/json");
+    res.send(manifest);
+  } catch {
+    res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
+  }
+}
+function serveLandingPage(req, res) {
+  const protocol = req.header("x-forwarded-proto") || req.protocol || "https";
+  const host = req.header("x-forwarded-host") || req.get("host");
+  const baseUrl = `${protocol}://${host}`;
+  const html = landingPageTemplate.replace(/BASE_URL_PLACEHOLDER/g, baseUrl).replace(/EXPS_URL_PLACEHOLDER/g, host ?? "").replace(/APP_NAME_PLACEHOLDER/g, appName);
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.status(200).send(html);
+}
 function setupCors(app2) {
   app2.use((req, res, next) => {
     const origins = /* @__PURE__ */ new Set();
@@ -333,16 +366,11 @@ function setupCors(app2) {
     const isLocalhost = origin?.startsWith("http://localhost:") || origin?.startsWith("http://127.0.0.1:");
     if (origin && (origins.has(origin) || isLocalhost)) {
       res.header("Access-Control-Allow-Origin", origin);
-      res.header(
-        "Access-Control-Allow-Methods",
-        "GET, POST, PUT, DELETE, OPTIONS"
-      );
+      res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
       res.header("Access-Control-Allow-Headers", "Content-Type");
       res.header("Access-Control-Allow-Credentials", "true");
     }
-    if (req.method === "OPTIONS") {
-      return res.sendStatus(200);
-    }
+    if (req.method === "OPTIONS") return res.sendStatus(200);
     next();
   });
 }
@@ -373,59 +401,19 @@ function setupRequestLogging(app2) {
       if (capturedJsonResponse) {
         logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
       }
-      if (logLine.length > 80) {
-        logLine = logLine.slice(0, 79) + "\u2026";
-      }
+      if (logLine.length > 80) logLine = logLine.slice(0, 79) + "\u2026";
       log(logLine);
     });
     next();
   });
 }
-async function serveExpoManifest(platform, req, res) {
-  const manifestPath = path.resolve(
-    process.cwd(),
-    "static-build",
-    platform,
-    "manifest.json"
-  );
-  try {
-    let manifest = await fs.promises.readFile(manifestPath, "utf-8");
-    const forwardedHost = req.header("x-forwarded-host");
-    const host = forwardedHost || req.get("host");
-    if (host) {
-      manifest = manifest.replace(/https?:\/\/[^/"]+/g, `https://${host}`);
-    }
-    res.setHeader("expo-protocol-version", "1");
-    res.setHeader("expo-sfv-version", "0");
-    res.setHeader("content-type", "application/json");
-    res.send(manifest);
-  } catch {
-    res.status(404).json({ error: `Manifest not found for platform: ${platform}` });
-  }
-}
-function serveLandingPage(req, res) {
-  const forwardedProto = req.header("x-forwarded-proto");
-  const protocol = forwardedProto || req.protocol || "https";
-  const forwardedHost = req.header("x-forwarded-host");
-  const host = forwardedHost || req.get("host");
-  const baseUrl = `${protocol}://${host}`;
-  const expsUrl = `${host}`;
-  const html = landingPageTemplate.replace(/BASE_URL_PLACEHOLDER/g, baseUrl).replace(/EXPS_URL_PLACEHOLDER/g, expsUrl).replace(/APP_NAME_PLACEHOLDER/g, appName);
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.status(200).send(html);
-}
-function configureExpoAndLanding(app2) {
-  app2.use(async (req, res, next) => {
-    if (req.path.startsWith("/api")) return next();
-    if (req.path !== "/" && req.path !== "/manifest") return next();
+function configureStaticAssets(app2) {
+  app2.get("/manifest", async (req, res) => {
     const platform = req.header("expo-platform");
     if (platform === "ios" || platform === "android") {
       return serveExpoManifest(platform, req, res);
     }
-    if (req.path === "/" && landingPageTemplate) {
-      return serveLandingPage(req, res);
-    }
-    next();
+    res.status(400).json({ error: "Missing expo-platform header" });
   });
   app2.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
   app2.use(express.static(path.resolve(process.cwd(), "static-build")));
@@ -446,25 +434,24 @@ var httpServer = createServer2(app);
 setupCors(app);
 setupBodyParsing(app);
 setupRequestLogging(app);
-configureExpoAndLanding(app);
+configureStaticAssets(app);
 httpServer.listen({ port, host: "0.0.0.0" }, () => {
   log(`express server serving on port ${port}`);
 });
 (async () => {
   try {
-    const templatePath = path.resolve(
-      process.cwd(),
-      "server",
-      "templates",
-      "landing-page.html"
+    landingPageTemplate = await fs.promises.readFile(
+      path.resolve(process.cwd(), "server", "templates", "landing-page.html"),
+      "utf-8"
     );
-    landingPageTemplate = await fs.promises.readFile(templatePath, "utf-8");
   } catch {
-    log("Landing page template not found \u2014 landing page will not be served");
+    log("Landing page template not found");
   }
   try {
-    const appJsonPath = path.resolve(process.cwd(), "app.json");
-    const raw = await fs.promises.readFile(appJsonPath, "utf-8");
+    const raw = await fs.promises.readFile(
+      path.resolve(process.cwd(), "app.json"),
+      "utf-8"
+    );
     appName = JSON.parse(raw)?.expo?.name || "App Landing Page";
   } catch {
   }
