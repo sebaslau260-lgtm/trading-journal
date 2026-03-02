@@ -216,6 +216,7 @@ export default function ChartsScreen() {
   const [compareMode, setCompareMode] = useState(false);
   const [compareSymbols, setCompareSymbols] = useState<MarketSymbol[]>([]);
   const [percentChange, setPercentChange] = useState(false);
+  const [compareLayout, setCompareLayout] = useState<"overlay" | "sidebyside">("overlay");
 
   // Fullscreen
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -327,7 +328,37 @@ export default function ChartsScreen() {
           </Text>
         </View>
         <View style={styles.headerRight}>
-          {compareMode && (
+          {compareMode && compareSymbols.length > 0 && (
+            <View style={styles.layoutToggle}>
+              <Pressable
+                style={[styles.layoutBtn, compareLayout === "overlay" && styles.layoutBtnActive]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setCompareLayout("overlay");
+                }}
+              >
+                <Ionicons
+                  name="layers-outline"
+                  size={14}
+                  color={compareLayout === "overlay" ? "#0A0E1A" : Colors.textMuted}
+                />
+              </Pressable>
+              <Pressable
+                style={[styles.layoutBtn, compareLayout === "sidebyside" && styles.layoutBtnActive]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setCompareLayout("sidebyside");
+                }}
+              >
+                <Ionicons
+                  name="grid-outline"
+                  size={14}
+                  color={compareLayout === "sidebyside" ? "#0A0E1A" : Colors.textMuted}
+                />
+              </Pressable>
+            </View>
+          )}
+          {compareMode && compareLayout === "overlay" && (
             <Pressable
               style={[styles.pctBtn, percentChange && styles.pctBtnActive]}
               onPress={() => {
@@ -348,6 +379,7 @@ export default function ChartsScreen() {
                 if (v) {
                   setCompareSymbols([]);
                   setPercentChange(false);
+                  setCompareLayout("overlay");
                 }
                 return !v;
               });
@@ -473,13 +505,35 @@ export default function ChartsScreen() {
 
       {/* ── Chart (normal) ── */}
       <View style={[styles.chartWrap, { paddingBottom: bottomPad }]}>
-        <TradingViewChart
-          symbol={baseSymbol.tv}
-          interval={selectedInterval}
-          compareSymbols={compareProps}
-          percentChange={percentChange}
-          style={styles.chart}
-        />
+        {compareLayout === "sidebyside" && compareSymbols.length > 0 ? (
+          /* Side-by-side: one panel per symbol */
+          <View style={styles.sideBySideRow}>
+            {[baseSymbol, ...compareSymbols].map((sym, idx) => (
+              <View key={sym.tv} style={styles.sideBySideItem}>
+                <View style={[styles.sbsLabel, { borderColor: COMPARE_COLORS[idx] }]}>
+                  <View style={[styles.sbsDot, { backgroundColor: COMPARE_COLORS[idx] }]} />
+                  <Text style={[styles.sbsLabelText, { color: COMPARE_COLORS[idx] }]} numberOfLines={1}>
+                    {sym.label}
+                  </Text>
+                </View>
+                <TradingViewChart
+                  symbol={sym.tv}
+                  interval={selectedInterval}
+                  style={styles.chart}
+                />
+              </View>
+            ))}
+          </View>
+        ) : (
+          /* Overlay: single chart with compare symbols overlaid */
+          <TradingViewChart
+            symbol={baseSymbol.tv}
+            interval={selectedInterval}
+            compareSymbols={compareProps}
+            percentChange={percentChange}
+            style={styles.chart}
+          />
+        )}
         {/* Fullscreen button — top-right corner of chart */}
         <Pressable style={styles.expandBtn} onPress={enterFullscreen} testID="fullscreen-btn">
           <Ionicons name="expand" size={16} color={Colors.text} />
@@ -489,13 +543,33 @@ export default function ChartsScreen() {
       {/* ── Fullscreen overlay ── */}
       {isFullscreen && (
         <View style={styles.fullscreenOverlay}>
-          <TradingViewChart
-            symbol={baseSymbol.tv}
-            interval={selectedInterval}
-            compareSymbols={compareProps}
-            percentChange={percentChange}
-            style={styles.fullscreenChart}
-          />
+          {compareLayout === "sidebyside" && compareSymbols.length > 0 ? (
+            <View style={styles.sideBySideRow}>
+              {[baseSymbol, ...compareSymbols].map((sym, idx) => (
+                <View key={sym.tv} style={styles.sideBySideItem}>
+                  <View style={[styles.sbsLabel, { borderColor: COMPARE_COLORS[idx] }]}>
+                    <View style={[styles.sbsDot, { backgroundColor: COMPARE_COLORS[idx] }]} />
+                    <Text style={[styles.sbsLabelText, { color: COMPARE_COLORS[idx] }]} numberOfLines={1}>
+                      {sym.label}
+                    </Text>
+                  </View>
+                  <TradingViewChart
+                    symbol={sym.tv}
+                    interval={selectedInterval}
+                    style={styles.fullscreenChart}
+                  />
+                </View>
+              ))}
+            </View>
+          ) : (
+            <TradingViewChart
+              symbol={baseSymbol.tv}
+              interval={selectedInterval}
+              compareSymbols={compareProps}
+              percentChange={percentChange}
+              style={styles.fullscreenChart}
+            />
+          )}
           {/* Exit fullscreen button */}
           <Pressable style={styles.exitFullscreenBtn} onPress={exitFullscreen}>
             <Ionicons name="contract" size={18} color={Colors.text} />
@@ -812,9 +886,59 @@ const styles = StyleSheet.create({
   ivChipText: { fontSize: 11, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
   ivChipTextActive: { color: Colors.accent },
 
+  // Layout toggle (overlay vs side-by-side)
+  layoutToggle: {
+    flexDirection: "row",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    overflow: "hidden",
+    marginRight: 6,
+  },
+  layoutBtn: {
+    width: 30,
+    height: 30,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "transparent",
+  },
+  layoutBtnActive: {
+    backgroundColor: Colors.accent,
+  },
+
   // Chart
   chartWrap: { flex: 1, overflow: "hidden", position: "relative" },
   chart: { flex: 1 },
+
+  // Side-by-side layout
+  sideBySideRow: {
+    flex: 1,
+    flexDirection: "row",
+  },
+  sideBySideItem: {
+    flex: 1,
+    borderRightWidth: 1,
+    borderRightColor: Colors.border,
+    overflow: "hidden",
+  },
+  sbsLabel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    backgroundColor: Colors.surface,
+  },
+  sbsDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  sbsLabelText: {
+    fontSize: 11,
+    fontFamily: "DMSans_600SemiBold",
+  },
 
   // Expand button (sits on top of chart, top-right corner)
   expandBtn: {
