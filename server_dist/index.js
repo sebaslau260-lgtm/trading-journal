@@ -306,6 +306,8 @@ import * as fs from "fs";
 import * as path from "path";
 var app = express();
 var log = console.log;
+var landingPageTemplate = "";
+var appName = "App Landing Page";
 function setupCors(app2) {
   app2.use((req, res, next) => {
     const origins = /* @__PURE__ */ new Set();
@@ -369,16 +371,6 @@ function setupRequestLogging(app2) {
     next();
   });
 }
-function getAppName() {
-  try {
-    const appJsonPath = path.resolve(process.cwd(), "app.json");
-    const appJsonContent = fs.readFileSync(appJsonPath, "utf-8");
-    const appJson = JSON.parse(appJsonContent);
-    return appJson.expo?.name || "App Landing Page";
-  } catch {
-    return "App Landing Page";
-  }
-}
 function serveExpoManifest(platform, res) {
   const manifestPath = path.resolve(
     process.cwd(),
@@ -397,9 +389,7 @@ function serveExpoManifest(platform, res) {
 }
 function serveLandingPage({
   req,
-  res,
-  landingPageTemplate,
-  appName
+  res
 }) {
   const forwardedProto = req.header("x-forwarded-proto");
   const protocol = forwardedProto || req.protocol || "https";
@@ -412,14 +402,6 @@ function serveLandingPage({
   res.status(200).send(html);
 }
 function configureExpoAndLanding(app2) {
-  const templatePath = path.resolve(
-    process.cwd(),
-    "server",
-    "templates",
-    "landing-page.html"
-  );
-  const landingPageTemplate = fs.existsSync(templatePath) ? fs.readFileSync(templatePath, "utf-8") : "";
-  const appName = getAppName();
   app2.use((req, res, next) => {
     if (req.path.startsWith("/api")) {
       return next();
@@ -436,7 +418,7 @@ function configureExpoAndLanding(app2) {
       if (!acceptsHtml || !landingPageTemplate) {
         return res.status(200).json({ ok: true });
       }
-      return serveLandingPage({ req, res, landingPageTemplate, appName });
+      return serveLandingPage({ req, res });
     }
     next();
   });
@@ -469,6 +451,23 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
   log(`express server serving on port ${port}`);
 });
 (async () => {
+  try {
+    const templatePath = path.resolve(
+      process.cwd(),
+      "server",
+      "templates",
+      "landing-page.html"
+    );
+    landingPageTemplate = await fs.promises.readFile(templatePath, "utf-8");
+  } catch {
+    log("Landing page template not found \u2014 JSON responses will be used for /");
+  }
+  try {
+    const appJsonPath = path.resolve(process.cwd(), "app.json");
+    const raw = await fs.promises.readFile(appJsonPath, "utf-8");
+    appName = JSON.parse(raw)?.expo?.name || "App Landing Page";
+  } catch {
+  }
   await registerRoutes(app);
   setupErrorHandler(app);
 })();

@@ -14,6 +14,12 @@ declare module "http" {
   }
 }
 
+// Populated asynchronously after the server starts listening.
+// Health checks always get a fast JSON response; the landing page is served
+// only once these values are ready.
+let landingPageTemplate = "";
+let appName = "App Landing Page";
+
 function setupCors(app: express.Application) {
   app.use((req, res, next) => {
     const origins = new Set<string>();
@@ -30,7 +36,6 @@ function setupCors(app: express.Application) {
 
     const origin = req.header("origin");
 
-    // Allow localhost origins for Expo web development (any port)
     const isLocalhost =
       origin?.startsWith("http://localhost:") ||
       origin?.startsWith("http://127.0.0.1:");
@@ -98,17 +103,6 @@ function setupRequestLogging(app: express.Application) {
   });
 }
 
-function getAppName(): string {
-  try {
-    const appJsonPath = path.resolve(process.cwd(), "app.json");
-    const appJsonContent = fs.readFileSync(appJsonPath, "utf-8");
-    const appJson = JSON.parse(appJsonContent);
-    return appJson.expo?.name || "App Landing Page";
-  } catch {
-    return "App Landing Page";
-  }
-}
-
 function serveExpoManifest(platform: string, res: Response) {
   const manifestPath = path.resolve(
     process.cwd(),
@@ -134,13 +128,9 @@ function serveExpoManifest(platform: string, res: Response) {
 function serveLandingPage({
   req,
   res,
-  landingPageTemplate,
-  appName,
 }: {
   req: Request;
   res: Response;
-  landingPageTemplate: string;
-  appName: string;
 }) {
   const forwardedProto = req.header("x-forwarded-proto");
   const protocol = forwardedProto || req.protocol || "https";
@@ -159,17 +149,8 @@ function serveLandingPage({
 }
 
 function configureExpoAndLanding(app: express.Application) {
-  const templatePath = path.resolve(
-    process.cwd(),
-    "server",
-    "templates",
-    "landing-page.html",
-  );
-  const landingPageTemplate = fs.existsSync(templatePath)
-    ? fs.readFileSync(templatePath, "utf-8")
-    : "";
-  const appName = getAppName();
-
+  // No synchronous file I/O here — landingPageTemplate and appName are loaded
+  // asynchronously after listen() so startup is never blocked by disk reads.
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith("/api")) {
       return next();
@@ -186,10 +167,12 @@ function configureExpoAndLanding(app: express.Application) {
 
     if (req.path === "/") {
       const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
+      // Return fast JSON if the client doesn't want HTML or the template isn't
+      // ready yet (e.g. during the brief async load window at startup).
       if (!acceptsHtml || !landingPageTemplate) {
         return res.status(200).json({ ok: true });
       }
-      return serveLandingPage({ req, res, landingPageTemplate, appName });
+      return serveLandingPage({ req, res });
     }
 
     next();
@@ -222,30 +205,52 @@ function setupErrorHandler(app: express.Application) {
   });
 }
 
-// Default to 8081 to match the port forwarding config (localPort 8081 → externalPort 80).
+// Default to 8081 to match localPort 8081 → externalPort 80 mapping.
 const port = parseInt(process.env.PORT || "8081", 10);
 const httpServer = createServer(app);
 
-// /health is the very first handler — zero overhead, no middleware.
+// /health is the absolute first handler — registered before any middleware,
+// responds with zero file I/O or other overhead.
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({ ok: true });
 });
 
-// Register all synchronous middleware before starting to listen.
+// Wire up all synchronous middleware (no disk I/O).
 setupCors(app);
 setupBodyParsing(app);
 setupRequestLogging(app);
 configureExpoAndLanding(app);
 
-// Bind the port synchronously so health checks can reach the server
-// immediately, before any async route registration.
+// Open the port immediately — health checks can pass from this point on.
 httpServer.listen({ port, host: "0.0.0.0" }, () => {
   log(`express server serving on port ${port}`);
 });
 
-// Register API routes and error handler after the port is already open.
-// registerRoutes is effectively synchronous so this completes in microseconds.
+// Everything below runs asynchronously after the port is already open.
+// Disk reads and route registration happen in the background.
 (async () => {
+  // Load landing page template without blocking the event loop.
+  try {
+    const templatePath = path.resolve(
+      process.cwd(),
+      "server",
+      "templates",
+      "landing-page.html",
+    );
+    landingPageTemplate = await fs.promises.readFile(templatePath, "utf-8");
+  } catch {
+    log("Landing page template not found — JSON responses will be used for /");
+  }
+
+  // Load app name from app.json without blocking the event loop.
+  try {
+    const appJsonPath = path.resolve(process.cwd(), "app.json");
+    const raw = await fs.promises.readFile(appJsonPath, "utf-8");
+    appName = JSON.parse(raw)?.expo?.name || "App Landing Page";
+  } catch {
+    // Keep default value
+  }
+
   await registerRoutes(app);
   setupErrorHandler(app);
 })();
