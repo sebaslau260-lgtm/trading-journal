@@ -217,6 +217,42 @@ export default function ChartsScreen() {
   const [compareSymbols, setCompareSymbols] = useState<MarketSymbol[]>([]);
   const [percentChange, setPercentChange] = useState(false);
 
+  // Fullscreen
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const enterFullscreen = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsFullscreen(true);
+    if (Platform.OS === "web" && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setIsFullscreen(false);
+    if (Platform.OS === "web" && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  // ESC key exits fullscreen on web
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullscreen(false);
+    };
+    const onFsChange = () => {
+      if (!document.fullscreenElement) setIsFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onFsChange);
+    };
+  }, []);
+
   // AI assistant panel
   const [chatOpen, setChatOpen] = useState(false);
   const panelAnim = useRef(new Animated.Value(0)).current;
@@ -435,7 +471,7 @@ export default function ChartsScreen() {
         ))}
       </View>
 
-      {/* ── Chart ── */}
+      {/* ── Chart (normal) ── */}
       <View style={[styles.chartWrap, { paddingBottom: bottomPad }]}>
         <TradingViewChart
           symbol={baseSymbol.tv}
@@ -444,7 +480,37 @@ export default function ChartsScreen() {
           percentChange={percentChange}
           style={styles.chart}
         />
+        {/* Fullscreen button — top-right corner of chart */}
+        <Pressable style={styles.expandBtn} onPress={enterFullscreen} testID="fullscreen-btn">
+          <Ionicons name="expand" size={16} color={Colors.text} />
+        </Pressable>
       </View>
+
+      {/* ── Fullscreen overlay ── */}
+      {isFullscreen && (
+        <View style={styles.fullscreenOverlay}>
+          <TradingViewChart
+            symbol={baseSymbol.tv}
+            interval={selectedInterval}
+            compareSymbols={compareProps}
+            percentChange={percentChange}
+            style={styles.fullscreenChart}
+          />
+          {/* Exit fullscreen button */}
+          <Pressable style={styles.exitFullscreenBtn} onPress={exitFullscreen}>
+            <Ionicons name="contract" size={18} color={Colors.text} />
+          </Pressable>
+          {/* Symbol label */}
+          <View style={styles.fullscreenLabel}>
+            <Text style={styles.fullscreenLabelText} numberOfLines={1}>
+              {compareSymbols.length > 0
+                ? `${baseSymbol.label} vs ${compareSymbols.map((s) => s.label).join(" vs ")}`
+                : baseSymbol.label}
+            </Text>
+            <Text style={styles.fullscreenLabelHint}>ESC to exit • scroll to zoom</Text>
+          </View>
+        </View>
+      )}
 
       {/* ── Floating AI button ── */}
       <Pressable
@@ -747,8 +813,84 @@ const styles = StyleSheet.create({
   ivChipTextActive: { color: Colors.accent },
 
   // Chart
-  chartWrap: { flex: 1, overflow: "hidden" },
+  chartWrap: { flex: 1, overflow: "hidden", position: "relative" },
   chart: { flex: 1 },
+
+  // Expand button (sits on top of chart, top-right corner)
+  expandBtn: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: Colors.background + "CC",
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 5,
+  },
+
+  // Fullscreen overlay — covers the entire screen
+  fullscreenOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: Colors.background,
+    zIndex: 100,
+  },
+  fullscreenChart: {
+    flex: 1,
+  },
+
+  // Exit fullscreen button
+  exitFullscreenBtn: {
+    position: "absolute",
+    top: 16,
+    right: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.surface + "EE",
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 101,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+
+  // Fullscreen label (bottom-left)
+  fullscreenLabel: {
+    position: "absolute",
+    bottom: 20,
+    left: 20,
+    backgroundColor: Colors.surface + "EE",
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    zIndex: 101,
+  },
+  fullscreenLabelText: {
+    fontSize: 14,
+    fontFamily: "DMSans_600SemiBold",
+    color: Colors.text,
+  },
+  fullscreenLabelHint: {
+    fontSize: 11,
+    fontFamily: "DMSans_400Regular",
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
 
   // FAB
   fab: {
