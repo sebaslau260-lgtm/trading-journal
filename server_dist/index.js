@@ -728,8 +728,8 @@ var log = console.log;
 app.get("/health", (_req, res) => {
   res.status(200).send("OK");
 });
-function setupCors(app2) {
-  app2.use((req, res, next) => {
+function setupCors(a) {
+  a.use((req, res, next) => {
     const origins = /* @__PURE__ */ new Set();
     if (process.env.REPLIT_DEV_DOMAIN) {
       origins.add(`https://${process.env.REPLIT_DEV_DOMAIN}`);
@@ -751,18 +751,18 @@ function setupCors(app2) {
     next();
   });
 }
-function setupBodyParsing(app2) {
-  app2.use(
+function setupBodyParsing(a) {
+  a.use(
     express2.json({
       verify: (req, _res, buf) => {
         req.rawBody = buf;
       }
     })
   );
-  app2.use(express2.urlencoded({ extended: false }));
+  a.use(express2.urlencoded({ extended: false }));
 }
-function setupRequestLogging(app2) {
-  app2.use((req, res, next) => {
+function setupRequestLogging(a) {
+  a.use((req, res, next) => {
     const start = Date.now();
     const reqPath = req.path;
     let capturedJsonResponse;
@@ -784,8 +784,8 @@ function setupRequestLogging(app2) {
     next();
   });
 }
-function setupErrorHandler(app2) {
-  app2.use((err, _req, res, next) => {
+function setupErrorHandler(a) {
+  a.use((err, _req, res, next) => {
     const error = err;
     const status = error.status || error.statusCode || 500;
     const message = error.message || "Internal Server Error";
@@ -800,7 +800,7 @@ function serveIndexHtml(res) {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(200).send(indexHtmlCache);
 }
-function configureWebApp(app2) {
+function configureWebApp(a) {
   const distPath = path.resolve(process.cwd(), "dist");
   const indexPath = path.join(distPath, "index.html");
   if (!fs.existsSync(distPath)) {
@@ -813,13 +813,13 @@ function configureWebApp(app2) {
     indexHtmlCache = fs.readFileSync(indexPath);
     log("index.html cached in memory");
   }
-  app2.get("/", (_req, res) => {
+  app.get("/", (_req, res) => {
     if (indexHtmlCache) {
       return serveIndexHtml(res);
     }
     res.status(200).send("OK");
   });
-  app2.use(
+  a.use(
     express2.static(distPath, {
       maxAge: "1y",
       immutable: true
@@ -827,8 +827,8 @@ function configureWebApp(app2) {
   );
   log("Serving web app from dist/");
 }
-function configureSpaFallback(app2) {
-  app2.use((req, res) => {
+function configureSpaFallback(a) {
+  a.use((req, res) => {
     const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
     if (acceptsHtml && indexHtmlCache) {
       return serveIndexHtml(res);
@@ -836,25 +836,29 @@ function configureSpaFallback(app2) {
     res.status(404).json({ error: "Not found" });
   });
 }
-async function main() {
+async function configure() {
   setupCors(app);
   setupBodyParsing(app);
   setupRequestLogging(app);
   configureWebApp(app);
-  const port = parseInt(process.env.PORT || "8081", 10);
-  const httpServer = createServer2(app);
-  await new Promise((resolve2) => {
-    httpServer.listen({ port, host: "0.0.0.0" }, () => {
-      log(`express server serving on port ${port}`);
-      resolve2();
-    });
-  });
   await registerRoutes(app);
   configureSpaFallback(app);
   setupErrorHandler(app);
   log("All routes registered \u2014 server fully ready");
 }
-main().catch((err) => {
-  console.error("Fatal startup error:", err);
+var ready = configure().catch((err) => {
+  console.error("Fatal setup error:", err);
   process.exit(1);
 });
+if (process.env.START_SERVER !== "false") {
+  ready.then(() => {
+    const port = parseInt(process.env.PORT || "8081", 10);
+    createServer2(app).listen({ port, host: "0.0.0.0" }, () => {
+      log(`express server serving on port ${port}`);
+    });
+  });
+}
+export {
+  app,
+  ready
+};

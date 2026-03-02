@@ -5,7 +5,7 @@ import { registerRoutes } from "./routes";
 import * as fs from "fs";
 import * as path from "path";
 
-const app = express();
+export const app = express();
 const log = console.log;
 
 declare module "http" {
@@ -26,8 +26,8 @@ app.get("/health", (_req: Request, res: Response) => {
 // Middleware setup helpers
 // ---------------------------------------------------------------------------
 
-function setupCors(app: express.Application) {
-  app.use((req, res, next) => {
+function setupCors(a: express.Application) {
+  a.use((req, res, next) => {
     const origins = new Set<string>();
 
     if (process.env.REPLIT_DEV_DOMAIN) {
@@ -56,19 +56,19 @@ function setupCors(app: express.Application) {
   });
 }
 
-function setupBodyParsing(app: express.Application) {
-  app.use(
+function setupBodyParsing(a: express.Application) {
+  a.use(
     express.json({
       verify: (req, _res, buf) => {
         req.rawBody = buf;
       },
     }),
   );
-  app.use(express.urlencoded({ extended: false }));
+  a.use(express.urlencoded({ extended: false }));
 }
 
-function setupRequestLogging(app: express.Application) {
-  app.use((req, res, next) => {
+function setupRequestLogging(a: express.Application) {
+  a.use((req, res, next) => {
     const start = Date.now();
     const reqPath = req.path;
     let capturedJsonResponse: Record<string, unknown> | undefined;
@@ -94,8 +94,8 @@ function setupRequestLogging(app: express.Application) {
   });
 }
 
-function setupErrorHandler(app: express.Application) {
-  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+function setupErrorHandler(a: express.Application) {
+  a.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     const error = err as { status?: number; statusCode?: number; message?: string };
     const status = error.status || error.statusCode || 500;
     const message = error.message || "Internal Server Error";
@@ -109,7 +109,6 @@ function setupErrorHandler(app: express.Application) {
 // SPA static file serving from dist/
 // ---------------------------------------------------------------------------
 
-// index.html is read into memory once at startup — no per-request disk I/O
 let indexHtmlCache: Buffer | null = null;
 
 function serveIndexHtml(res: Response) {
@@ -118,7 +117,7 @@ function serveIndexHtml(res: Response) {
   res.status(200).send(indexHtmlCache);
 }
 
-function configureWebApp(app: express.Application) {
+function configureWebApp(a: express.Application) {
   const distPath = path.resolve(process.cwd(), "dist");
   const indexPath = path.join(distPath, "index.html");
 
@@ -129,15 +128,11 @@ function configureWebApp(app: express.Application) {
     return;
   }
 
-  // Pre-load index.html into memory so the root handler responds instantly
   if (fs.existsSync(indexPath)) {
     indexHtmlCache = fs.readFileSync(indexPath);
     log("index.html cached in memory");
   }
 
-  // Root handler — always 200.
-  // Health checks only need a 2xx status (body is ignored).
-  // Browsers get the full SPA HTML. Both paths return 200.
   app.get("/", (_req: Request, res: Response) => {
     if (indexHtmlCache) {
       return serveIndexHtml(res);
@@ -145,8 +140,7 @@ function configureWebApp(app: express.Application) {
     res.status(200).send("OK");
   });
 
-  // All other static files (hashed JS/CSS/fonts) — cache forever
-  app.use(
+  a.use(
     express.static(distPath, {
       maxAge: "1y",
       immutable: true,
@@ -156,60 +150,52 @@ function configureWebApp(app: express.Application) {
   log("Serving web app from dist/");
 }
 
-// SPA fallback: any non-API GET that accepts HTML gets index.html (from memory)
-function configureSpaFallback(app: express.Application) {
-  app.use((req: Request, res: Response) => {
+function configureSpaFallback(a: express.Application) {
+  a.use((req: Request, res: Response) => {
     const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
 
     if (acceptsHtml && indexHtmlCache) {
       return serveIndexHtml(res);
     }
 
-    // Non-HTML requests for unknown paths → 404
     res.status(404).json({ error: "Not found" });
   });
 }
 
 // ---------------------------------------------------------------------------
-// Main — server starts listening immediately; routes registered while live
+// Configure app — async setup of all middleware + routes
 // ---------------------------------------------------------------------------
 
-async function main() {
-  // 1. Middleware (synchronous)
+async function configure() {
   setupCors(app);
   setupBodyParsing(app);
   setupRequestLogging(app);
-
-  // 2. Static web app from dist/ (synchronous — just registers handlers)
   configureWebApp(app);
-
-  // 3. Start listening NOW so Cloud Run health checks succeed immediately.
-  //    /health (registered above main) and / (registered in configureWebApp)
-  //    are already available as soon as the socket opens.
-  const port = parseInt(process.env.PORT || "8081", 10);
-  const httpServer = createServer(app);
-  await new Promise<void>((resolve) => {
-    httpServer.listen({ port, host: "0.0.0.0" }, () => {
-      log(`express server serving on port ${port}`);
-      resolve();
-    });
-  });
-
-  // 4. API routes — registered while server is already live.
-  //    Any request that arrives before this completes will get a 404 from
-  //    the SPA fallback, which is acceptable during the brief startup window.
   await registerRoutes(app);
-
-  // 5. SPA catch-all (after API routes so /api/* is never caught here)
   configureSpaFallback(app);
-
-  // 6. Error handler (always last)
   setupErrorHandler(app);
-
   log("All routes registered — server fully ready");
 }
 
-main().catch((err) => {
-  console.error("Fatal startup error:", err);
+/**
+ * `ready` resolves once all middleware and routes are registered.
+ * bootstrap.cjs awaits this before routing real traffic to the Express app.
+ */
+export const ready = configure().catch((err) => {
+  console.error("Fatal setup error:", err);
   process.exit(1);
 });
+
+// ---------------------------------------------------------------------------
+// Standalone mode (development) — start the HTTP server ourselves.
+// In production the bootstrap.cjs owns the socket, so we skip this.
+// ---------------------------------------------------------------------------
+
+if (process.env.START_SERVER !== "false") {
+  ready.then(() => {
+    const port = parseInt(process.env.PORT || "8081", 10);
+    createServer(app).listen({ port, host: "0.0.0.0" }, () => {
+      log(`express server serving on port ${port}`);
+    });
+  });
+}
