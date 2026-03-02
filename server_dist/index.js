@@ -456,7 +456,7 @@ function setupErrorHandler(app2) {
     return res.status(status).json({ message });
   });
 }
-var port = parseInt(process.env.PORT || "5000", 10);
+var port = parseInt(process.env.PORT || "8081", 10);
 var httpServer = createServer2(app);
 app.get("/health", (_req, res) => {
   res.status(200).json({ ok: true });
@@ -465,10 +465,10 @@ setupCors(app);
 setupBodyParsing(app);
 setupRequestLogging(app);
 configureExpoAndLanding(app);
+httpServer.listen({ port, host: "0.0.0.0" }, () => {
+  log(`express server serving on port ${port}`);
+});
 (async () => {
   await registerRoutes(app);
   setupErrorHandler(app);
-  httpServer.listen({ port, host: "0.0.0.0" }, () => {
-    log(`express server serving on port ${port}`);
-  });
 })();

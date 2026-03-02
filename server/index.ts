@@ -222,7 +222,8 @@ function setupErrorHandler(app: express.Application) {
   });
 }
 
-const port = parseInt(process.env.PORT || "5000", 10);
+// Default to 8081 to match the port forwarding config (localPort 8081 → externalPort 80).
+const port = parseInt(process.env.PORT || "8081", 10);
 const httpServer = createServer(app);
 
 // /health is the very first handler — zero overhead, no middleware.
@@ -230,19 +231,21 @@ app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({ ok: true });
 });
 
-// Register all middleware synchronously before the server starts listening,
-// so there is no window where requests arrive without routes being ready.
+// Register all synchronous middleware before starting to listen.
 setupCors(app);
 setupBodyParsing(app);
 setupRequestLogging(app);
 configureExpoAndLanding(app);
 
-// Start the server only after every route and middleware is fully wired up.
+// Bind the port synchronously so health checks can reach the server
+// immediately, before any async route registration.
+httpServer.listen({ port, host: "0.0.0.0" }, () => {
+  log(`express server serving on port ${port}`);
+});
+
+// Register API routes and error handler after the port is already open.
+// registerRoutes is effectively synchronous so this completes in microseconds.
 (async () => {
   await registerRoutes(app);
   setupErrorHandler(app);
-
-  httpServer.listen({ port, host: "0.0.0.0" }, () => {
-    log(`express server serving on port ${port}`);
-  });
 })();
