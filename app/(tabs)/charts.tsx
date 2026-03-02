@@ -872,25 +872,25 @@ const styles = StyleSheet.create({
 
   // Header
   header: {
-    paddingHorizontal: 20,
-    paddingBottom: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 4,
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     justifyContent: "space-between",
   },
-  headerLeft: { flex: 1, marginRight: 12 },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 },
+  headerLeft: { flex: 1, marginRight: 8 },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 6 },
   title: {
-    fontSize: 28,
+    fontSize: 20,
     fontFamily: "DMSans_600SemiBold",
     color: Colors.text,
-    letterSpacing: -0.5,
+    letterSpacing: -0.3,
   },
   subtitle: {
-    fontSize: 13,
+    fontSize: 11,
     fontFamily: "DMSans_400Regular",
     color: Colors.textMuted,
-    marginTop: 2,
+    marginTop: 1,
   },
 
   // Compare button
@@ -963,14 +963,14 @@ const styles = StyleSheet.create({
   // Category filter
   categoryRow: {
     paddingHorizontal: 16,
-    paddingVertical: 6,
-    gap: 8,
+    paddingVertical: 3,
+    gap: 6,
     flexDirection: "row",
   },
   catChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: Colors.border,
     backgroundColor: "transparent",
@@ -979,23 +979,23 @@ const styles = StyleSheet.create({
     borderColor: Colors.accent,
     backgroundColor: Colors.accent + "18",
   },
-  catChipText: { fontSize: 12, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
+  catChipText: { fontSize: 10, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
   catChipTextActive: { color: Colors.accent },
 
   // Symbol picker
   symbolRow: {
     paddingHorizontal: 16,
-    paddingVertical: 4,
-    gap: 8,
+    paddingVertical: 2,
+    gap: 5,
     flexDirection: "row",
   },
   symbolChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -1005,12 +1005,12 @@ const styles = StyleSheet.create({
     borderColor: Colors.accent,
   },
   colorDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+    width: 5,
+    height: 5,
+    borderRadius: 3,
   },
   symbolChipText: {
-    fontSize: 12,
+    fontSize: 10,
     fontFamily: "DMSans_600SemiBold",
     color: Colors.textSecondary,
   },
@@ -1020,14 +1020,14 @@ const styles = StyleSheet.create({
   intervalRow: {
     flexDirection: "row",
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 6,
+    paddingVertical: 4,
+    gap: 5,
   },
   ivChip: {
     flex: 1,
     alignItems: "center",
-    paddingVertical: 6,
-    borderRadius: 6,
+    paddingVertical: 4,
+    borderRadius: 5,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -1035,7 +1035,7 @@ const styles = StyleSheet.create({
   ivChipActive: {
     borderColor: Colors.accent,
   },
-  ivChipText: { fontSize: 11, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
+  ivChipText: { fontSize: 10, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
   ivChipTextActive: { color: Colors.accent },
 
   // Time compare panel controls (per-panel interval/range)
