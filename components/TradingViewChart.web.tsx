@@ -1,15 +1,24 @@
 import React, { useEffect, useRef, useCallback } from "react";
 import { View, StyleSheet } from "react-native";
 
+export interface CompareSymbol {
+  symbol: string;
+  label: string;
+}
+
 export interface TradingViewChartProps {
   symbol: string;
   interval?: string;
+  compareSymbols?: CompareSymbol[];
+  percentChange?: boolean;
   style?: object;
 }
 
 export function TradingViewChart({
   symbol,
   interval = "D",
+  compareSymbols = [],
+  percentChange = false,
   style,
 }: TradingViewChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -25,18 +34,13 @@ export function TradingViewChart({
     inner.style.cssText = "height:100%;width:100%;";
     container.appendChild(inner);
 
-    const script = document.createElement("script");
-    script.type = "text/javascript";
-    script.src =
-      "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
-    script.async = true;
-    script.innerHTML = JSON.stringify({
+    const config: Record<string, unknown> = {
       autosize: true,
       symbol,
       interval,
       timezone: "Etc/UTC",
       theme: "dark",
-      style: "1",
+      style: percentChange ? "3" : "1", // 3 = area chart (better for % comparison)
       locale: "en",
       backgroundColor: "#0A0E1A",
       gridColor: "#1a2236",
@@ -47,10 +51,31 @@ export function TradingViewChart({
       hide_legend: false,
       withdateranges: true,
       support_host: "https://www.tradingview.com",
-    });
+    };
+
+    if (compareSymbols.length > 0) {
+      config.compare_symbols = compareSymbols.map((s) => ({
+        symbol: s.symbol,
+        position: "SameScale",
+      }));
+      // Switch to line style for cleaner multi-symbol display
+      config.style = "2";
+    }
+
+    if (percentChange) {
+      config.scale_position = "right";
+      config.scale_mode = "Percentage";
+    }
+
+    const script = document.createElement("script");
+    script.type = "text/javascript";
+    script.src =
+      "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+    script.async = true;
+    script.innerHTML = JSON.stringify(config);
 
     container.appendChild(script);
-  }, [symbol, interval]);
+  }, [symbol, interval, compareSymbols, percentChange]);
 
   useEffect(() => {
     injectWidget();
@@ -58,7 +83,7 @@ export function TradingViewChart({
 
   return (
     <View style={[styles.wrapper, style]}>
-      {/* @ts-ignore — div is a valid DOM element in React Native Web */}
+      {/* @ts-ignore — div is valid in React Native Web */}
       <div
         ref={containerRef}
         style={{ width: "100%", height: "100%", minHeight: 400 }}

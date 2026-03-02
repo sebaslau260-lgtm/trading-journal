@@ -605,6 +605,57 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
       res.status(500).json({ success: false, error: "Failed to generate trade review" });
     }
   });
+  app2.post("/api/trading-assistant", async (req, res) => {
+    try {
+      const { messages } = req.body;
+      if (!messages || messages.length === 0) {
+        return res.status(400).json({ error: "messages array is required" });
+      }
+      const systemPrompt = `You are an expert trading coach and financial educator built into a professional trading journal app. Your role is to help traders with:
+- Technical analysis (chart patterns, indicators, price action, market structure)
+- Risk management (position sizing, stop placement, R:R ratios, drawdown management)
+- Trading psychology (discipline, FOMO, revenge trading, emotional control)
+- Market concepts (trends, support/resistance, volume, liquidity, order flow)
+- Strategy development (entry/exit criteria, backtesting, journal review)
+- Economic events and how they affect markets
+
+Keep answers concise, direct, and practical. Assume the user is an active trader looking for actionable insights. Avoid generic disclaimers unless genuinely necessary. Use specific examples. If asked for financial advice, provide educational information instead.`;
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      const stream = await getOpenAIClient().chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          ...messages
+        ],
+        stream: true,
+        max_completion_tokens: 1024
+      });
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta?.content || "";
+        if (delta) {
+          res.write(`data: ${JSON.stringify({ content: delta })}
+
+`);
+        }
+      }
+      res.write(`data: ${JSON.stringify({ done: true })}
+
+`);
+      res.end();
+    } catch (error) {
+      console.error("Trading assistant error:", error);
+      if (res.headersSent) {
+        res.write(`data: ${JSON.stringify({ error: "Stream error" })}
+
+`);
+        res.end();
+      } else {
+        res.status(500).json({ error: "Failed to get response" });
+      }
+    }
+  });
   const tvAlerts = [];
   function normalizeTVAction(v) {
     if (typeof v !== "string") return null;

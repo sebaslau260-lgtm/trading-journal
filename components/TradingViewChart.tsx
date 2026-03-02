@@ -3,9 +3,16 @@ import { View, Text, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 
+export interface CompareSymbol {
+  symbol: string;
+  label: string;
+}
+
 export interface TradingViewChartProps {
   symbol: string;
   interval?: string;
+  compareSymbols?: CompareSymbol[];
+  percentChange?: boolean;
   style?: object;
 }
 

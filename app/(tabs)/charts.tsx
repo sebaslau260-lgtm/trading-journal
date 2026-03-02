@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
   View,
   Text,
@@ -6,18 +6,36 @@ import {
   Pressable,
   StyleSheet,
   Platform,
+  TextInput,
+  Animated,
+  KeyboardAvoidingView,
+  ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
-import { TradingViewChart } from "@/components/TradingViewChart";
+import { TradingViewChart, type CompareSymbol } from "@/components/TradingViewChart";
+import { getApiUrl } from "@/lib/query-client";
 
-interface Symbol {
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface MarketSymbol {
   label: string;
   tv: string;
   category: "index" | "etf" | "stock" | "crypto" | "commodity" | "forex";
 }
 
-const SYMBOLS: Symbol[] = [
+interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  streaming?: boolean;
+}
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+const SYMBOLS: MarketSymbol[] = [
   { label: "S&P 500", tv: "SP:SPX", category: "index" },
   { label: "Nasdaq", tv: "NASDAQ:NDX", category: "index" },
   { label: "Dow Jones", tv: "DJ:DJI", category: "index" },
@@ -42,7 +60,7 @@ const SYMBOLS: Symbol[] = [
   { label: "USD/JPY", tv: "FX:USDJPY", category: "forex" },
 ];
 
-const CATEGORY_LABELS: Record<Symbol["category"], string> = {
+const CATEGORY_LABELS: Record<MarketSymbol["category"], string> = {
   index: "Indices",
   etf: "ETFs",
   stock: "Stocks",
@@ -51,156 +69,525 @@ const CATEGORY_LABELS: Record<Symbol["category"], string> = {
   forex: "Forex",
 };
 
-const CATEGORY_ORDER: Symbol["category"][] = [
+const CATEGORY_ORDER: MarketSymbol["category"][] = [
   "index", "etf", "stock", "crypto", "commodity", "forex",
 ];
 
 const INTERVALS = [
-  { label: "1m", value: "1" },
   { label: "5m", value: "5" },
   { label: "15m", value: "15" },
   { label: "1h", value: "60" },
   { label: "4h", value: "240" },
   { label: "1D", value: "D" },
   { label: "1W", value: "W" },
+  { label: "1M", value: "M" },
 ];
+
+const COMPARE_COLORS = ["#00D4FF", "#FF6B35", "#00C896", "#A78BFA"];
+
+const QUICK_QUESTIONS = [
+  "What is the R:R ratio?",
+  "How do I size a position?",
+  "What is market structure?",
+  "Explain support & resistance",
+  "What is VWAP?",
+];
+
+// ── AI Assistant hook ─────────────────────────────────────────────────────────
+
+function useTradingAssistant() {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+
+  const send = useCallback(
+    async (text?: string) => {
+      const content = (text ?? input).trim();
+      if (!content || streaming) return;
+
+      setInput("");
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+      const userMsg: ChatMessage = {
+        id: Date.now().toString(),
+        role: "user",
+        content,
+      };
+
+      const assistantId = (Date.now() + 1).toString();
+      const assistantMsg: ChatMessage = {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        streaming: true,
+      };
+
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      setStreaming(true);
+
+      try {
+        const history = [...messages, userMsg].map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+        const url = new URL("/api/trading-assistant", getApiUrl()).toString();
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history }),
+        });
+
+        if (!response.ok || !response.body) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let fullText = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (data.content) {
+                fullText += data.content;
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId
+                      ? { ...m, content: fullText }
+                      : m,
+                  ),
+                );
+              }
+            } catch {}
+          }
+        }
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, streaming: false } : m,
+          ),
+        );
+      } catch (err) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: "Sorry, I couldn't connect. Please try again.",
+                  streaming: false,
+                }
+              : m,
+          ),
+        );
+      } finally {
+        setStreaming(false);
+      }
+    },
+    [input, messages, streaming],
+  );
+
+  return { messages, input, setInput, send, streaming };
+}
+
+// ── Main screen ───────────────────────────────────────────────────────────────
 
 export default function ChartsScreen() {
   const insets = useSafeAreaInsets();
   const topPad = Platform.OS === "web" ? 67 : insets.top;
   const bottomPad = Platform.OS === "web" ? 34 + 84 : insets.bottom + 50;
 
-  const [selectedSymbol, setSelectedSymbol] = useState<Symbol>(SYMBOLS[0]);
+  // Chart state
+  const [baseSymbol, setBaseSymbol] = useState<MarketSymbol>(SYMBOLS[0]);
   const [selectedInterval, setSelectedInterval] = useState("D");
-  const [activeCategory, setActiveCategory] = useState<Symbol["category"] | "all">("all");
+  const [activeCategory, setActiveCategory] = useState<MarketSymbol["category"] | "all">("all");
+
+  // Compare mode
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareSymbols, setCompareSymbols] = useState<MarketSymbol[]>([]);
+  const [percentChange, setPercentChange] = useState(false);
+
+  // AI assistant panel
+  const [chatOpen, setChatOpen] = useState(false);
+  const panelAnim = useRef(new Animated.Value(0)).current;
+  const chatScrollRef = useRef<ScrollView>(null);
+  const assistant = useTradingAssistant();
 
   const filtered =
     activeCategory === "all"
       ? SYMBOLS
       : SYMBOLS.filter((s) => s.category === activeCategory);
 
+  // Animate panel open/close
+  useEffect(() => {
+    Animated.spring(panelAnim, {
+      toValue: chatOpen ? 1 : 0,
+      useNativeDriver: false,
+      tension: 65,
+      friction: 11,
+    }).start();
+  }, [chatOpen, panelAnim]);
+
+  // Scroll to bottom when new messages arrive
+  useEffect(() => {
+    if (chatOpen && assistant.messages.length > 0) {
+      setTimeout(() => chatScrollRef.current?.scrollToEnd({ animated: true }), 100);
+    }
+  }, [assistant.messages, chatOpen]);
+
+  const toggleCompare = useCallback((sym: MarketSymbol) => {
+    if (sym.tv === baseSymbol.tv) return;
+    setCompareSymbols((prev) => {
+      const exists = prev.find((s) => s.tv === sym.tv);
+      if (exists) return prev.filter((s) => s.tv !== sym.tv);
+      if (prev.length >= 3) return prev; // max 3 compare symbols
+      return [...prev, sym];
+    });
+  }, [baseSymbol]);
+
+  const setBase = useCallback((sym: MarketSymbol) => {
+    setBaseSymbol(sym);
+    setCompareSymbols((prev) => prev.filter((s) => s.tv !== sym.tv));
+  }, []);
+
+  const compareProps: CompareSymbol[] = compareSymbols.map((s) => ({
+    symbol: s.tv,
+    label: s.label,
+  }));
+
+  // Which color index is a compare symbol
+  const compareColorFor = (tv: string) => {
+    const idx = compareSymbols.findIndex((s) => s.tv === tv);
+    return idx >= 0 ? COMPARE_COLORS[idx + 1] : null;
+  };
+
+  // Panel translateY: 0 = visible, full height = hidden
+  const panelHeight = 420;
+  const panelTranslate = panelAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [panelHeight, 0],
+  });
+
   return (
     <View style={[styles.container, { paddingTop: topPad }]}>
-      {/* Header */}
+      {/* ── Header ── */}
       <View style={styles.header}>
-        <Text style={styles.title}>Charts</Text>
-        <Text style={styles.subtitle}>{selectedSymbol.label}</Text>
+        <View style={styles.headerLeft}>
+          <Text style={styles.title}>Charts</Text>
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {compareMode && compareSymbols.length > 0
+              ? `${baseSymbol.label} vs ${compareSymbols.map((s) => s.label).join(" vs ")}`
+              : baseSymbol.label}
+          </Text>
+        </View>
+        <View style={styles.headerRight}>
+          {compareMode && (
+            <Pressable
+              style={[styles.pctBtn, percentChange && styles.pctBtnActive]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setPercentChange((v) => !v);
+              }}
+            >
+              <Text style={[styles.pctBtnText, percentChange && styles.pctBtnTextActive]}>
+                %
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            style={[styles.compareBtn, compareMode && styles.compareBtnActive]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              setCompareMode((v) => {
+                if (v) {
+                  setCompareSymbols([]);
+                  setPercentChange(false);
+                }
+                return !v;
+              });
+            }}
+          >
+            <Ionicons
+              name="git-compare-outline"
+              size={14}
+              color={compareMode ? "#0A0E1A" : Colors.accent}
+            />
+            <Text style={[styles.compareBtnText, compareMode && styles.compareBtnTextActive]}>
+              Compare
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
-      {/* Category filter */}
+      {/* ── Compare hint ── */}
+      {compareMode && (
+        <View style={styles.compareHint}>
+          <Ionicons name="information-circle-outline" size={13} color={Colors.textMuted} />
+          <Text style={styles.compareHintText}>
+            {compareSymbols.length === 0
+              ? "Tap symbols below to overlay them on the chart (max 3)"
+              : `Comparing ${compareSymbols.length + 1} markets — tap a chip to remove`}
+          </Text>
+        </View>
+      )}
+
+      {/* ── Category filter ── */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.categoryRow}
       >
         <Pressable
-          style={[
-            styles.catChip,
-            activeCategory === "all" && styles.catChipActive,
-          ]}
+          style={[styles.catChip, activeCategory === "all" && styles.catChipActive]}
           onPress={() => setActiveCategory("all")}
         >
-          <Text
-            style={[
-              styles.catChipText,
-              activeCategory === "all" && styles.catChipTextActive,
-            ]}
-          >
+          <Text style={[styles.catChipText, activeCategory === "all" && styles.catChipTextActive]}>
             All
           </Text>
         </Pressable>
         {CATEGORY_ORDER.map((cat) => (
           <Pressable
             key={cat}
-            style={[
-              styles.catChip,
-              activeCategory === cat && styles.catChipActive,
-            ]}
+            style={[styles.catChip, activeCategory === cat && styles.catChipActive]}
             onPress={() => setActiveCategory(cat)}
           >
-            <Text
-              style={[
-                styles.catChipText,
-                activeCategory === cat && styles.catChipTextActive,
-              ]}
-            >
+            <Text style={[styles.catChipText, activeCategory === cat && styles.catChipTextActive]}>
               {CATEGORY_LABELS[cat]}
             </Text>
           </Pressable>
         ))}
       </ScrollView>
 
-      {/* Symbol picker */}
+      {/* ── Symbol picker ── */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.symbolRow}
       >
-        {filtered.map((sym) => (
-          <Pressable
-            key={sym.tv}
-            style={[
-              styles.symbolChip,
-              selectedSymbol.tv === sym.tv && styles.symbolChipActive,
-            ]}
-            onPress={() => setSelectedSymbol(sym)}
-          >
-            <Text
+        {filtered.map((sym) => {
+          const isBase = baseSymbol.tv === sym.tv;
+          const compareColor = compareMode ? compareColorFor(sym.tv) : null;
+          const isCompared = !!compareColor;
+
+          return (
+            <Pressable
+              key={sym.tv}
               style={[
-                styles.symbolChipText,
-                selectedSymbol.tv === sym.tv && styles.symbolChipTextActive,
+                styles.symbolChip,
+                isBase && styles.symbolChipBase,
+                isCompared && { borderColor: compareColor!, backgroundColor: compareColor! + "22" },
               ]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                if (compareMode) {
+                  if (isBase) return;
+                  toggleCompare(sym);
+                } else {
+                  setBase(sym);
+                }
+              }}
             >
-              {sym.label}
-            </Text>
-          </Pressable>
-        ))}
+              {isCompared && (
+                <View style={[styles.colorDot, { backgroundColor: compareColor! }]} />
+              )}
+              {isBase && (
+                <View style={[styles.colorDot, { backgroundColor: COMPARE_COLORS[0] }]} />
+              )}
+              <Text
+                style={[
+                  styles.symbolChipText,
+                  isBase && styles.symbolChipTextBase,
+                  isCompared && { color: compareColor! },
+                ]}
+              >
+                {sym.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
 
-      {/* Interval picker */}
+      {/* ── Interval picker ── */}
       <View style={styles.intervalRow}>
         {INTERVALS.map((iv) => (
           <Pressable
             key={iv.value}
-            style={[
-              styles.ivChip,
-              selectedInterval === iv.value && styles.ivChipActive,
-            ]}
-            onPress={() => setSelectedInterval(iv.value)}
+            style={[styles.ivChip, selectedInterval === iv.value && styles.ivChipActive]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setSelectedInterval(iv.value);
+            }}
           >
-            <Text
-              style={[
-                styles.ivChipText,
-                selectedInterval === iv.value && styles.ivChipTextActive,
-              ]}
-            >
+            <Text style={[styles.ivChipText, selectedInterval === iv.value && styles.ivChipTextActive]}>
               {iv.label}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      {/* Chart */}
+      {/* ── Chart ── */}
       <View style={[styles.chartWrap, { paddingBottom: bottomPad }]}>
         <TradingViewChart
-          symbol={selectedSymbol.tv}
+          symbol={baseSymbol.tv}
           interval={selectedInterval}
+          compareSymbols={compareProps}
+          percentChange={percentChange}
           style={styles.chart}
         />
       </View>
+
+      {/* ── Floating AI button ── */}
+      <Pressable
+        style={[styles.fab, { bottom: bottomPad + 16 }]}
+        onPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          setChatOpen((v) => !v);
+        }}
+      >
+        <Ionicons
+          name={chatOpen ? "close" : "chatbubble-ellipses"}
+          size={22}
+          color="#0A0E1A"
+        />
+      </Pressable>
+
+      {/* ── AI Assistant Panel ── */}
+      {chatOpen && (
+        <Animated.View
+          style={[
+            styles.panel,
+            { transform: [{ translateY: panelTranslate }], bottom: bottomPad },
+          ]}
+        >
+          {/* Panel header */}
+          <View style={styles.panelHeader}>
+            <View style={styles.panelTitleRow}>
+              <View style={styles.aiDot} />
+              <Text style={styles.panelTitle}>Trading Assistant</Text>
+            </View>
+            <Text style={styles.panelSub}>Ask anything about trading</Text>
+          </View>
+
+          {/* Messages */}
+          <ScrollView
+            ref={chatScrollRef}
+            style={styles.messageList}
+            contentContainerStyle={styles.messageListContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {assistant.messages.length === 0 && (
+              <View style={styles.emptyChat}>
+                <Text style={styles.emptyChatText}>
+                  Ask me about technical analysis, risk management, trading psychology, or any trading concept.
+                </Text>
+                <View style={styles.quickQuestions}>
+                  {QUICK_QUESTIONS.map((q) => (
+                    <Pressable
+                      key={q}
+                      style={styles.quickChip}
+                      onPress={() => assistant.send(q)}
+                    >
+                      <Text style={styles.quickChipText}>{q}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {assistant.messages.map((msg) => (
+              <View
+                key={msg.id}
+                style={[
+                  styles.msgRow,
+                  msg.role === "user" ? styles.msgRowUser : styles.msgRowAssistant,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.msgBubble,
+                    msg.role === "user" ? styles.msgBubbleUser : styles.msgBubbleAssistant,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.msgText,
+                      msg.role === "user" ? styles.msgTextUser : styles.msgTextAssistant,
+                    ]}
+                  >
+                    {msg.content}
+                    {msg.streaming && <Text style={styles.cursor}>▋</Text>}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+
+          {/* Input */}
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          >
+            <View style={styles.inputRow}>
+              <TextInput
+                style={styles.textInput}
+                value={assistant.input}
+                onChangeText={assistant.setInput}
+                placeholder="Ask about trading..."
+                placeholderTextColor={Colors.textMuted}
+                multiline
+                maxLength={500}
+                editable={!assistant.streaming}
+                onSubmitEditing={() => assistant.send()}
+                returnKeyType="send"
+                blurOnSubmit
+              />
+              <Pressable
+                style={[styles.sendBtn, (!assistant.input.trim() || assistant.streaming) && styles.sendBtnDisabled]}
+                onPress={() => assistant.send()}
+                disabled={!assistant.input.trim() || assistant.streaming}
+              >
+                {assistant.streaming ? (
+                  <ActivityIndicator size="small" color={Colors.accent} />
+                ) : (
+                  <Ionicons name="arrow-up" size={18} color={assistant.input.trim() ? "#0A0E1A" : Colors.textMuted} />
+                )}
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
+        </Animated.View>
+      )}
     </View>
   );
 }
+
+// ── Styles ────────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.background,
   },
+
+  // Header
   header: {
     paddingHorizontal: 20,
     paddingBottom: 8,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
   },
+  headerLeft: { flex: 1, marginRight: 12 },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4 },
   title: {
     fontSize: 28,
     fontFamily: "DMSans_600SemiBold",
@@ -208,10 +595,77 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   subtitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontFamily: "DMSans_400Regular",
     color: Colors.textMuted,
     marginTop: 2,
+  },
+
+  // Compare button
+  compareBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    backgroundColor: "transparent",
+  },
+  compareBtnActive: {
+    backgroundColor: Colors.accent,
+  },
+  compareBtnText: {
+    fontSize: 12,
+    fontFamily: "DMSans_600SemiBold",
+    color: Colors.accent,
+  },
+  compareBtnTextActive: {
+    color: "#0A0E1A",
+  },
+
+  // Percent toggle
+  pctBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  pctBtnActive: {
+    borderColor: Colors.accent,
+    backgroundColor: Colors.accent + "22",
+  },
+  pctBtnText: {
+    fontSize: 14,
+    fontFamily: "DMSans_700Bold",
+    color: Colors.textMuted,
+  },
+  pctBtnTextActive: { color: Colors.accent },
+
+  // Compare hint
+  compareHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginHorizontal: 16,
+    marginBottom: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    backgroundColor: Colors.surface,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  compareHintText: {
+    fontSize: 11,
+    fontFamily: "DMSans_400Regular",
+    color: Colors.textMuted,
+    flex: 1,
   },
 
   // Category filter
@@ -233,14 +687,8 @@ const styles = StyleSheet.create({
     borderColor: Colors.accent,
     backgroundColor: Colors.accent + "18",
   },
-  catChipText: {
-    fontSize: 12,
-    fontFamily: "DMSans_500Medium",
-    color: Colors.textMuted,
-  },
-  catChipTextActive: {
-    color: Colors.accent,
-  },
+  catChipText: { fontSize: 12, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
+  catChipTextActive: { color: Colors.accent },
 
   // Symbol picker
   symbolRow: {
@@ -250,25 +698,31 @@ const styles = StyleSheet.create({
     flexDirection: "row",
   },
   symbolChip: {
-    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 8,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  symbolChipActive: {
-    backgroundColor: Colors.accent,
+  symbolChipBase: {
+    backgroundColor: Colors.accent + "22",
     borderColor: Colors.accent,
   },
+  colorDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
   symbolChipText: {
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: "DMSans_600SemiBold",
     color: Colors.textSecondary,
   },
-  symbolChipTextActive: {
-    color: "#0A0E1A",
-  },
+  symbolChipTextBase: { color: Colors.accent },
 
   // Interval picker
   intervalRow: {
@@ -287,25 +741,163 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   ivChipActive: {
-    backgroundColor: Colors.surface,
     borderColor: Colors.accent,
   },
-  ivChipText: {
-    fontSize: 11,
-    fontFamily: "DMSans_500Medium",
-    color: Colors.textMuted,
-  },
-  ivChipTextActive: {
-    color: Colors.accent,
+  ivChipText: { fontSize: 11, fontFamily: "DMSans_500Medium", color: Colors.textMuted },
+  ivChipTextActive: { color: Colors.accent },
+
+  // Chart
+  chartWrap: { flex: 1, overflow: "hidden" },
+  chart: { flex: 1 },
+
+  // FAB
+  fab: {
+    position: "absolute",
+    right: 20,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: Colors.accent,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 8,
+    zIndex: 10,
   },
 
-  // Chart area
-  chartWrap: {
-    flex: 1,
-    marginHorizontal: 0,
+  // Chat panel
+  panel: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    height: 420,
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: Colors.border,
+    zIndex: 9,
     overflow: "hidden",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    elevation: 20,
   },
-  chart: {
+  panelHeader: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  panelTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  aiDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.accent,
+  },
+  panelTitle: {
+    fontSize: 15,
+    fontFamily: "DMSans_600SemiBold",
+    color: Colors.text,
+  },
+  panelSub: {
+    fontSize: 12,
+    fontFamily: "DMSans_400Regular",
+    color: Colors.textMuted,
+    marginTop: 2,
+    marginLeft: 16,
+  },
+
+  // Messages
+  messageList: { flex: 1 },
+  messageListContent: { padding: 12, gap: 8 },
+  emptyChat: { paddingTop: 8, gap: 12 },
+  emptyChatText: {
+    fontSize: 13,
+    fontFamily: "DMSans_400Regular",
+    color: Colors.textSecondary,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  quickQuestions: { flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center" },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.borderLight,
+    backgroundColor: Colors.background,
+  },
+  quickChipText: {
+    fontSize: 11,
+    fontFamily: "DMSans_500Medium",
+    color: Colors.textSecondary,
+  },
+  msgRow: { flexDirection: "row" },
+  msgRowUser: { justifyContent: "flex-end" },
+  msgRowAssistant: { justifyContent: "flex-start" },
+  msgBubble: {
+    maxWidth: "85%",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+  },
+  msgBubbleUser: {
+    backgroundColor: Colors.accent,
+    borderBottomRightRadius: 4,
+  },
+  msgBubbleAssistant: {
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderBottomLeftRadius: 4,
+  },
+  msgText: { fontSize: 13, fontFamily: "DMSans_400Regular", lineHeight: 18 },
+  msgTextUser: { color: "#0A0E1A" },
+  msgTextAssistant: { color: Colors.text },
+  cursor: { color: Colors.accent },
+
+  // Input
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    gap: 8,
+  },
+  textInput: {
     flex: 1,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    fontSize: 13,
+    fontFamily: "DMSans_400Regular",
+    color: Colors.text,
+    maxHeight: 80,
+  },
+  sendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sendBtnDisabled: {
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
 });
