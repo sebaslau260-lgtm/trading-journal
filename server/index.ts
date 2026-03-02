@@ -250,33 +250,24 @@ function setupErrorHandler(app: express.Application) {
 const port = parseInt(process.env.PORT || "5000", 10);
 const httpServer = createServer(app);
 
-// Register health check routes as the very first handlers before any file I/O
-// or complex middleware, so they respond immediately to health check pings.
+// /health is the very first handler — zero overhead, no middleware.
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({ ok: true });
 });
 
-app.get("/", (req: Request, res: Response, next: NextFunction) => {
-  const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
-  if (!acceptsHtml) {
-    return res.status(200).json({ ok: true });
-  }
-  next();
-});
+// Register all middleware synchronously before the server starts listening,
+// so there is no window where requests arrive without routes being ready.
+setupCors(app);
+setupBodyParsing(app);
+setupRequestLogging(app);
+configureExpoAndLanding(app);
 
-// Start listening immediately so the port is available before any slow setup.
-httpServer.listen({ port, host: "0.0.0.0" }, () => {
-  log(`express server serving on port ${port}`);
-});
-
+// Start the server only after every route and middleware is fully wired up.
 (async () => {
-  setupCors(app);
-  setupBodyParsing(app);
-  setupRequestLogging(app);
-
-  configureExpoAndLanding(app);
-
   await registerRoutes(app);
-
   setupErrorHandler(app);
+
+  httpServer.listen({ port, host: "0.0.0.0" }, () => {
+    log(`express server serving on port ${port}`);
+  });
 })();

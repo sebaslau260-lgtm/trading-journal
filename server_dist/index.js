@@ -478,21 +478,14 @@ var httpServer = createServer2(app);
 app.get("/health", (_req, res) => {
   res.status(200).json({ ok: true });
 });
-app.get("/", (req, res, next) => {
-  const acceptsHtml = req.header("accept")?.includes("text/html") ?? false;
-  if (!acceptsHtml) {
-    return res.status(200).json({ ok: true });
-  }
-  next();
-});
-httpServer.listen({ port, host: "0.0.0.0" }, () => {
-  log(`express server serving on port ${port}`);
-});
+setupCors(app);
+setupBodyParsing(app);
+setupRequestLogging(app);
+configureExpoAndLanding(app);
 (async () => {
-  setupCors(app);
-  setupBodyParsing(app);
-  setupRequestLogging(app);
-  configureExpoAndLanding(app);
   await registerRoutes(app);
   setupErrorHandler(app);
+  httpServer.listen({ port, host: "0.0.0.0" }, () => {
+    log(`express server serving on port ${port}`);
+  });
 })();
