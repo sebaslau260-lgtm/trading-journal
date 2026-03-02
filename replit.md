@@ -33,7 +33,7 @@ app/
   review-modal.tsx         # Daily review form (formSheet)
 
   paywall-modal.tsx        # Trade Daily Pro paywall (modal) — real RC prices
-  calendar.tsx             # Economic calendar (TradingView data)
+  calendar.tsx             # Economic calendar (Finnhub API / ForexFactory fallback)
 
 contexts/
   TradeContext.tsx         # Trade CRUD + stats calculation
@@ -43,6 +43,7 @@ contexts/
 
 components/
   ProGate.tsx              # Paywall gate wrapper for Pro-gated features
+  LightweightChart.web.tsx # Self-hosted candlestick chart (lightweight-charts + Yahoo Finance)
 
 server/
   revenueCatClient.ts      # RevenueCat REST API client (getUncachableRevenueCatClient)

@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
-import { TradingViewChart, type CompareSymbol } from "@/components/TradingViewChart";
+import { LightweightChart, type CompareSymbol } from "@/components/LightweightChart";
 import { getApiUrl } from "@/lib/query-client";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -23,6 +23,7 @@ import { getApiUrl } from "@/lib/query-client";
 interface MarketSymbol {
   label: string;
   tv: string;
+  yahoo: string;
   category: "index" | "etf" | "stock" | "crypto" | "commodity" | "forex";
 }
 
@@ -36,28 +37,28 @@ interface ChatMessage {
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const SYMBOLS: MarketSymbol[] = [
-  { label: "S&P 500", tv: "SP:SPX", category: "index" },
-  { label: "Nasdaq", tv: "NASDAQ:NDX", category: "index" },
-  { label: "Dow Jones", tv: "DJ:DJI", category: "index" },
-  { label: "Russell 2K", tv: "TVC:RUT", category: "index" },
-  { label: "VIX", tv: "CBOE:VIX", category: "index" },
-  { label: "SPY", tv: "AMEX:SPY", category: "etf" },
-  { label: "QQQ", tv: "NASDAQ:QQQ", category: "etf" },
-  { label: "IWM", tv: "AMEX:IWM", category: "etf" },
-  { label: "GLD", tv: "AMEX:GLD", category: "etf" },
-  { label: "AAPL", tv: "NASDAQ:AAPL", category: "stock" },
-  { label: "NVDA", tv: "NASDAQ:NVDA", category: "stock" },
-  { label: "TSLA", tv: "NASDAQ:TSLA", category: "stock" },
-  { label: "AMZN", tv: "NASDAQ:AMZN", category: "stock" },
-  { label: "META", tv: "NASDAQ:META", category: "stock" },
-  { label: "MSFT", tv: "NASDAQ:MSFT", category: "stock" },
-  { label: "BTC", tv: "BINANCE:BTCUSDT", category: "crypto" },
-  { label: "ETH", tv: "BINANCE:ETHUSDT", category: "crypto" },
-  { label: "Gold", tv: "COMEX:GC1!", category: "commodity" },
-  { label: "Oil", tv: "NYMEX:CL1!", category: "commodity" },
-  { label: "EUR/USD", tv: "FX:EURUSD", category: "forex" },
-  { label: "GBP/USD", tv: "FX:GBPUSD", category: "forex" },
-  { label: "USD/JPY", tv: "FX:USDJPY", category: "forex" },
+  { label: "S&P 500",   tv: "SP:SPX",          yahoo: "^GSPC",     category: "index" },
+  { label: "Nasdaq",    tv: "NASDAQ:NDX",       yahoo: "^NDX",      category: "index" },
+  { label: "Dow Jones", tv: "DJ:DJI",           yahoo: "^DJI",      category: "index" },
+  { label: "Russell 2K", tv: "TVC:RUT",         yahoo: "^RUT",      category: "index" },
+  { label: "VIX",       tv: "CBOE:VIX",         yahoo: "^VIX",      category: "index" },
+  { label: "SPY",       tv: "AMEX:SPY",         yahoo: "SPY",       category: "etf" },
+  { label: "QQQ",       tv: "NASDAQ:QQQ",       yahoo: "QQQ",       category: "etf" },
+  { label: "IWM",       tv: "AMEX:IWM",         yahoo: "IWM",       category: "etf" },
+  { label: "GLD",       tv: "AMEX:GLD",         yahoo: "GLD",       category: "etf" },
+  { label: "AAPL",      tv: "NASDAQ:AAPL",      yahoo: "AAPL",      category: "stock" },
+  { label: "NVDA",      tv: "NASDAQ:NVDA",      yahoo: "NVDA",      category: "stock" },
+  { label: "TSLA",      tv: "NASDAQ:TSLA",      yahoo: "TSLA",      category: "stock" },
+  { label: "AMZN",      tv: "NASDAQ:AMZN",      yahoo: "AMZN",      category: "stock" },
+  { label: "META",      tv: "NASDAQ:META",      yahoo: "META",      category: "stock" },
+  { label: "MSFT",      tv: "NASDAQ:MSFT",      yahoo: "MSFT",      category: "stock" },
+  { label: "BTC",       tv: "BINANCE:BTCUSDT",  yahoo: "BTC-USD",   category: "crypto" },
+  { label: "ETH",       tv: "BINANCE:ETHUSDT",  yahoo: "ETH-USD",   category: "crypto" },
+  { label: "Gold",      tv: "COMEX:GC1!",       yahoo: "GC=F",      category: "commodity" },
+  { label: "Oil",       tv: "NYMEX:CL1!",       yahoo: "CL=F",      category: "commodity" },
+  { label: "EUR/USD",   tv: "FX:EURUSD",        yahoo: "EURUSD=X",  category: "forex" },
+  { label: "GBP/USD",   tv: "FX:GBPUSD",        yahoo: "GBPUSD=X",  category: "forex" },
+  { label: "USD/JPY",   tv: "FX:USDJPY",        yahoo: "USDJPY=X",  category: "forex" },
 ];
 
 const CATEGORY_LABELS: Record<MarketSymbol["category"], string> = {
@@ -313,9 +314,10 @@ export default function ChartsScreen() {
     setCompareSymbols((prev) => prev.filter((s) => s.tv !== sym.tv));
   }, []);
 
-  const compareProps: CompareSymbol[] = compareSymbols.map((s) => ({
-    symbol: s.tv,
+  const compareProps: CompareSymbol[] = compareSymbols.map((s, i) => ({
+    symbol: s.yahoo,
     label: s.label,
+    color: COMPARE_COLORS[i + 1],
   }));
 
   // Which color index is a compare symbol
@@ -613,8 +615,8 @@ export default function ChartsScreen() {
                     </View>
                   </ScrollView>
                 </View>
-                <TradingViewChart
-                  symbol={baseSymbol.tv}
+                <LightweightChart
+                  symbol={baseSymbol.yahoo}
                   interval={panel.interval}
                   range={panel.range}
                   style={styles.chart}
@@ -642,8 +644,8 @@ export default function ChartsScreen() {
                       {sym.label}
                     </Text>
                   </View>
-                  <TradingViewChart
-                    symbol={sym.tv}
+                  <LightweightChart
+                    symbol={sym.yahoo}
                     interval={selectedInterval}
                     style={styles.chart}
                   />
@@ -651,8 +653,8 @@ export default function ChartsScreen() {
               ))}
             </View>
           ) : (
-            <TradingViewChart
-              symbol={baseSymbol.tv}
+            <LightweightChart
+              symbol={baseSymbol.yahoo}
               interval={selectedInterval}
               compareSymbols={compareProps}
               percentChange={percentChange}
@@ -682,8 +684,8 @@ export default function ChartsScreen() {
                       {panel.label} · {baseSymbol.label}
                     </Text>
                   </View>
-                  <TradingViewChart
-                    symbol={baseSymbol.tv}
+                  <LightweightChart
+                    symbol={baseSymbol.yahoo}
                     interval={panel.interval}
                     range={panel.range}
                     style={styles.fullscreenChart}
@@ -702,8 +704,8 @@ export default function ChartsScreen() {
                       {sym.label}
                     </Text>
                   </View>
-                  <TradingViewChart
-                    symbol={sym.tv}
+                  <LightweightChart
+                    symbol={sym.yahoo}
                     interval={selectedInterval}
                     style={styles.fullscreenChart}
                   />
@@ -712,8 +714,8 @@ export default function ChartsScreen() {
             </View>
           ) : (
             /* Single / overlay fullscreen */
-            <TradingViewChart
-              symbol={baseSymbol.tv}
+            <LightweightChart
+              symbol={baseSymbol.yahoo}
               interval={selectedInterval}
               compareSymbols={compareProps}
               percentChange={percentChange}

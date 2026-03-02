@@ -132,7 +132,80 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
     }
   });
 
-  // ── Economic Calendar ─────────────────────────────────────────────────────
+  // ── OHLCV Chart Data (Yahoo Finance) ──────────────────────────────────────
+  app.get("/api/market-data/ohlcv", async (req: Request, res: Response) => {
+    try {
+      const { symbol, interval = "1d", range = "1y" } = req.query as {
+        symbol?: string;
+        interval?: string;
+        range?: string;
+      };
+
+      if (!symbol) {
+        return res.status(400).json({ success: false, error: "symbol is required" });
+      }
+
+      const INTERVAL_MAP: Record<string, string> = {
+        "5": "5m", "15": "15m", "60": "1h", "240": "1h",
+        D: "1d", W: "1wk", M: "1mo",
+      };
+      const RANGE_MAP: Record<string, string> = {
+        "1D": "1d", "5D": "5d", "1M": "1mo", "3M": "3mo",
+        "6M": "6mo", "12M": "1y", "1Y": "1y",
+      };
+      const AUTO_RANGE: Record<string, string> = {
+        "5m": "5d", "15m": "5d", "1h": "1mo",
+        "1d": "1y", "1wk": "5y", "1mo": "10y",
+      };
+
+      const yhInterval = INTERVAL_MAP[interval] ?? interval;
+      const yhRange = RANGE_MAP[range] ?? range ?? AUTO_RANGE[yhInterval] ?? "1y";
+
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${yhInterval}&range=${yhRange}`;
+      const resp = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json" },
+      });
+
+      if (!resp.ok) throw new Error(`Yahoo Finance: HTTP ${resp.status}`);
+      const data = (await resp.json()) as any;
+      const result = data?.chart?.result?.[0];
+      if (!result) throw new Error("No data returned");
+
+      const timestamps: number[] = result.timestamp ?? [];
+      const q = result.indicators?.quote?.[0] ?? {};
+
+      const candles = timestamps
+        .map((t: number, i: number) => ({
+          time: t,
+          open: q.open?.[i] ?? null,
+          high: q.high?.[i] ?? null,
+          low: q.low?.[i] ?? null,
+          close: q.close?.[i] ?? null,
+          volume: q.volume?.[i] ?? null,
+        }))
+        .filter(
+          (c: any) => c.open != null && c.close != null && c.high != null && c.low != null,
+        );
+
+      res.json({
+        success: true,
+        symbol,
+        interval: yhInterval,
+        range: yhRange,
+        candles,
+        meta: {
+          currency: result.meta?.currency,
+          exchangeName: result.meta?.exchangeName,
+          regularMarketPrice: result.meta?.regularMarketPrice,
+        },
+      });
+    } catch (error) {
+      console.error("OHLCV error:", error);
+      res.status(500).json({ success: false, error: "Failed to fetch chart data" });
+    }
+  });
+
+  // ── Economic Calendar (Finnhub / ForexFactory fallback) ───────────────────
   app.get("/api/economic-calendar", async (req: Request, res: Response) => {
     try {
       const { from, to } = req.query as { from?: string; to?: string };
@@ -144,42 +217,146 @@ Be direct, insightful, and specific. No generic commentary. Think like a seasone
         ? new Date(to)
         : new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-      const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(startDate.toISOString())}&to=${encodeURIComponent(endDate.toISOString())}`;
-      const response = await fetch(url, {
-        headers: {
-          Origin: "https://www.tradingview.com",
-          Referer: "https://www.tradingview.com/",
-          "User-Agent": "Mozilla/5.0",
-        },
-      });
-
-      if (!response.ok) throw new Error(`TradingView responded ${response.status}`);
-      const data = (await response.json()) as any;
+      const fromStr = startDate.toISOString().slice(0, 10);
+      const toStr = endDate.toISOString().slice(0, 10);
 
       const TRACKED_COUNTRIES = new Set([
         "US", "EU", "GB", "CN", "JP", "CA", "AU", "CH", "DE", "FR",
       ]);
 
-      const events = (data.result ?? [])
-        .filter((e: any) => TRACKED_COUNTRIES.has(e.country) && e.importance >= 0)
-        .map((e: any) => ({
-          id: e.id,
-          title: e.title,
-          country: e.country,
-          date: e.date,
-          importance: e.importance as -1 | 0 | 1,
-          category: e.category,
-          actual: e.actual ?? null,
-          forecast: e.forecastRaw ?? null,
-          previous: e.previousRaw ?? null,
-          unit: e.unit ?? null,
-          scale: e.scale ?? null,
-          comment: e.comment ? e.comment.slice(0, 200) : null,
-        }))
-        .sort(
-          (a: any, b: any) =>
-            new Date(a.date).getTime() - new Date(b.date).getTime(),
-        );
+      const CURRENCY_TO_COUNTRY: Record<string, string> = {
+        USD: "US", EUR: "EU", GBP: "GB", JPY: "JP", CNY: "CN",
+        CAD: "CA", AUD: "AU", CHF: "CH",
+      };
+
+      const IMPACT_TO_NUM: Record<string, -1 | 0 | 1> = {
+        high: 1, medium: 0, low: -1,
+        "3": 1, "2": 0, "1": -1,
+      };
+
+      const CATEGORY_MAP: Record<string, string> = {
+        "Non Farm Payrolls": "lbr", "Unemployment Rate": "lbr",
+        "CPI": "infl", "PPI": "infl", "PCE": "infl",
+        "GDP": "gdp", "Retail Sales": "cnsm",
+        "Trade Balance": "trd", "Interest Rate": "mntr",
+        "Housing Starts": "hous",
+      };
+
+      let events: any[] = [];
+
+      const finnhubKey = process.env.FINNHUB_API_KEY;
+      if (finnhubKey) {
+        const url = `https://finnhub.io/api/v1/calendar/economic?from=${fromStr}&to=${toStr}&token=${finnhubKey}`;
+        const resp = await fetch(url, {
+          headers: { "User-Agent": "Mozilla/5.0" },
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as any;
+          const rawEvents: any[] = data.economicCalendar ?? data.events ?? [];
+          events = rawEvents
+            .filter((e: any) => {
+              const country = e.country ?? "";
+              return TRACKED_COUNTRIES.has(country) || TRACKED_COUNTRIES.has(CURRENCY_TO_COUNTRY[country]);
+            })
+            .map((e: any, i: number) => {
+              const country = TRACKED_COUNTRIES.has(e.country)
+                ? e.country
+                : CURRENCY_TO_COUNTRY[e.country] ?? e.country;
+              const impactRaw = String(e.impact ?? "low").toLowerCase();
+              const importance: -1 | 0 | 1 = IMPACT_TO_NUM[impactRaw] ?? -1;
+              const title = e.event ?? e.title ?? "Economic Event";
+              const cat = Object.keys(CATEGORY_MAP).find((k) =>
+                title.toLowerCase().includes(k.toLowerCase()),
+              );
+              return {
+                id: `fh-${i}-${e.time ?? e.date ?? ""}`,
+                title,
+                country,
+                date: e.time ?? e.date ?? fromStr,
+                importance,
+                category: cat ? CATEGORY_MAP[cat] : null,
+                actual: e.actual != null ? parseFloat(e.actual) || null : null,
+                forecast: e.estimate != null ? parseFloat(e.estimate) || null : null,
+                previous: e.prev != null ? parseFloat(e.prev) || null : null,
+                unit: e.unit ?? null,
+                scale: null,
+                comment: null,
+              };
+            });
+        }
+      } else {
+        const FF_IMPACT: Record<string, -1 | 0 | 1> = {
+          High: 1, Medium: 0, Low: -1,
+        };
+        try {
+          const weekUrls = [
+            "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+            "https://nfs.faireconomy.media/ff_calendar_nextweek.json",
+          ];
+          const allRaw: any[] = [];
+          for (const wUrl of weekUrls) {
+            try {
+              const r = await fetch(wUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+              if (r.ok) {
+                const d = (await r.json()) as any[];
+                allRaw.push(...d);
+              }
+            } catch {}
+          }
+
+          events = allRaw
+            .filter((e: any) => {
+              const country = CURRENCY_TO_COUNTRY[e.country] ?? e.country;
+              const eventDate = e.date ?? "";
+              return (
+                TRACKED_COUNTRIES.has(country) &&
+                eventDate >= fromStr &&
+                eventDate <= toStr
+              );
+            })
+            .map((e: any, i: number) => {
+              const country = CURRENCY_TO_COUNTRY[e.country] ?? e.country;
+              const dateStr = e.date ?? fromStr;
+              const timeStr = e.time ?? "00:00am";
+              const [hhmm, ampm] = timeStr.replace(/\s/, "").split(/(am|pm)/i).filter(Boolean);
+              let [hh, mm] = (hhmm ?? "00:00").split(":").map(Number);
+              if (!isNaN(hh)) {
+                if (String(ampm).toLowerCase() === "pm" && hh !== 12) hh += 12;
+                if (String(ampm).toLowerCase() === "am" && hh === 12) hh = 0;
+              }
+              const isoDate = `${dateStr}T${String(hh ?? 0).padStart(2, "0")}:${String(mm ?? 0).padStart(2, "0")}:00Z`;
+              const importance: -1 | 0 | 1 = FF_IMPACT[e.impact] ?? -1;
+              const cat = Object.keys(CATEGORY_MAP).find((k) =>
+                (e.title ?? "").toLowerCase().includes(k.toLowerCase()),
+              );
+              const parseVal = (v: string | null | undefined): number | null => {
+                if (v == null || v === "" || v === "—") return null;
+                const n = parseFloat(v.replace(/[KMB%]/g, ""));
+                return isNaN(n) ? null : n;
+              };
+              return {
+                id: `ff-${i}-${dateStr}`,
+                title: e.title ?? "Economic Event",
+                country,
+                date: isoDate,
+                importance,
+                category: cat ? CATEGORY_MAP[cat] : null,
+                actual: parseVal(e.actual),
+                forecast: parseVal(e.forecast),
+                previous: parseVal(e.previous),
+                unit: null,
+                scale: null,
+                comment: null,
+              };
+            });
+        } catch (err) {
+          console.warn("ForexFactory fetch failed:", err);
+        }
+      }
+
+      events.sort(
+        (a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+      );
 
       res.json({ success: true, events, count: events.length });
     } catch (error) {
