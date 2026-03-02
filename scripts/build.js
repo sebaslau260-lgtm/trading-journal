@@ -39,21 +39,33 @@ function stripProtocol(domain) {
 }
 
 function getDeploymentDomain() {
-  // Check Replit deployment environment variables first
+  // Production deployed VM — most specific, always correct.
   if (process.env.REPLIT_INTERNAL_APP_DOMAIN) {
     return stripProtocol(process.env.REPLIT_INTERNAL_APP_DOMAIN);
   }
 
-  if (process.env.REPLIT_DEV_DOMAIN) {
-    return stripProtocol(process.env.REPLIT_DEV_DOMAIN);
-  }
-
+  // Explicit override — useful for custom domains or local testing.
   if (process.env.EXPO_PUBLIC_DOMAIN) {
     return stripProtocol(process.env.EXPO_PUBLIC_DOMAIN);
   }
 
+  // REPLIT_DOMAINS contains all domains for this repl (comma-separated).
+  // In a deployed VM context this includes the production .replit.app domain.
+  if (process.env.REPLIT_DOMAINS) {
+    const first = process.env.REPLIT_DOMAINS.split(",")[0].trim();
+    if (first) {
+      console.log(`Using first domain from REPLIT_DOMAINS: ${first}`);
+      return stripProtocol(first);
+    }
+  }
+
+  // Dev workspace domain — available in the Replit editor and CI.
+  if (process.env.REPLIT_DEV_DOMAIN) {
+    return stripProtocol(process.env.REPLIT_DEV_DOMAIN);
+  }
+
   console.error(
-    "ERROR: No deployment domain found. Set REPLIT_INTERNAL_APP_DOMAIN, REPLIT_DEV_DOMAIN, or EXPO_PUBLIC_DOMAIN",
+    "ERROR: No deployment domain found. Set REPLIT_INTERNAL_APP_DOMAIN, EXPO_PUBLIC_DOMAIN, REPLIT_DOMAINS, or REPLIT_DEV_DOMAIN",
   );
   process.exit(1);
 }
