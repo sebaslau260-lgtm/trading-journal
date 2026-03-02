@@ -1,5 +1,6 @@
 // server/index.ts
 import express from "express";
+import { createServer as createServer2 } from "http";
 
 // server/routes.ts
 import { createServer } from "node:http";
@@ -296,8 +297,8 @@ Be brutally honest but constructive. Reference specific trades by number. No gen
     tvAlerts.splice(idx, 1);
     res.json({ ok: true });
   });
-  const httpServer = createServer(app2);
-  return httpServer;
+  const httpServer2 = createServer(app2);
+  return httpServer2;
 }
 
 // server/index.ts
@@ -465,23 +466,17 @@ function setupErrorHandler(app2) {
     return res.status(status).json({ message });
   });
 }
+var port = parseInt(process.env.PORT || "5000", 10);
+var httpServer = createServer2(app);
+httpServer.listen({ port, host: "0.0.0.0" }, () => {
+  log(`express server serving on port ${port}`);
+});
 (async () => {
   setupCors(app);
   setupBodyParsing(app);
   setupHealthCheck(app);
   setupRequestLogging(app);
   configureExpoAndLanding(app);
-  const server = await registerRoutes(app);
+  await registerRoutes(app);
   setupErrorHandler(app);
-  const port = parseInt(process.env.PORT || "5000", 10);
-  server.listen(
-    {
-      port,
-      host: "0.0.0.0",
-      reusePort: true
-    },
-    () => {
-      log(`express server serving on port ${port}`);
-    }
-  );
 })();

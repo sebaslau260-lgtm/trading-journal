@@ -5,7 +5,7 @@ modules = ["nodejs-22", "javascript"]
 channel = "stable-24_05"
 
 [deployment]
-deploymentTarget = "autoscale"
+deploymentTarget = "vm"
 build = ["bash", "-c", "node scripts/build.js && npm run server:build && echo '{\"type\":\"module\"}' > server_dist/package.json"]
 run = ["bash", "-c", "NODE_ENV=production PORT=8081 node server_dist/index.js"]
 
@@ -20,6 +20,10 @@ externalPort = 80
 [[ports]]
 localPort = 8082
 externalPort = 3000
+
+[[ports]]
+localPort = 9996
+externalPort = 3003
 
 [[ports]]
 localPort = 9998

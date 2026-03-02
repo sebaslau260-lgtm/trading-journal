@@ -1,5 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
+import { createServer } from "http";
 import { registerRoutes } from "./routes";
 import * as fs from "fs";
 import * as path from "path";
@@ -230,6 +231,13 @@ function setupErrorHandler(app: express.Application) {
   });
 }
 
+const port = parseInt(process.env.PORT || "5000", 10);
+const httpServer = createServer(app);
+
+httpServer.listen({ port, host: "0.0.0.0" }, () => {
+  log(`express server serving on port ${port}`);
+});
+
 (async () => {
   setupCors(app);
   setupBodyParsing(app);
@@ -238,19 +246,7 @@ function setupErrorHandler(app: express.Application) {
 
   configureExpoAndLanding(app);
 
-  const server = await registerRoutes(app);
+  await registerRoutes(app);
 
   setupErrorHandler(app);
-
-  const port = parseInt(process.env.PORT || "5000", 10);
-  server.listen(
-    {
-      port,
-      host: "0.0.0.0",
-      reusePort: true,
-    },
-    () => {
-      log(`express server serving on port ${port}`);
-    },
-  );
 })();
