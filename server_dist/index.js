@@ -813,12 +813,11 @@ function configureWebApp(app2) {
     indexHtmlCache = fs.readFileSync(indexPath);
     log("index.html cached in memory");
   }
-  app2.get("/", (req, res) => {
-    const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
-    if (!acceptsHtml || !indexHtmlCache) {
-      return res.status(200).send("OK");
+  app2.get("/", (_req, res) => {
+    if (indexHtmlCache) {
+      return serveIndexHtml(res);
     }
-    serveIndexHtml(res);
+    res.status(200).send("OK");
   });
   app2.use(
     express2.static(distPath, {

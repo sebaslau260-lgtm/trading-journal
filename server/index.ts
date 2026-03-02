@@ -135,15 +135,14 @@ function configureWebApp(app: express.Application) {
     log("index.html cached in memory");
   }
 
-  // Root handler — dual purpose:
-  //   • Health check probes (no text/html Accept) → instant 200 OK
-  //   • Browser requests                          → SPA from memory
-  app.get("/", (req: Request, res: Response) => {
-    const acceptsHtml = (req.header("accept") ?? "").includes("text/html");
-    if (!acceptsHtml || !indexHtmlCache) {
-      return res.status(200).send("OK");
+  // Root handler — always 200.
+  // Health checks only need a 2xx status (body is ignored).
+  // Browsers get the full SPA HTML. Both paths return 200.
+  app.get("/", (_req: Request, res: Response) => {
+    if (indexHtmlCache) {
+      return serveIndexHtml(res);
     }
-    serveIndexHtml(res);
+    res.status(200).send("OK");
   });
 
   // All other static files (hashed JS/CSS/fonts) — cache forever
